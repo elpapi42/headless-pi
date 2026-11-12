@@ -83,7 +83,7 @@ test(
             "faux/faux-1",
           )
         ).stdout,
-        /Send a message: pid send worker/,
+        /Send a message: pid send 'Your message' -H worker -c/,
       );
       const conversation = (await client.conversations.list("worker")).items[0];
       const watching = [];

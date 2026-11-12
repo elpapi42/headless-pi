@@ -105,6 +105,10 @@ Parts are complete native commits, not tokens. Redacted thinking and provider si
 
 There is no activity persistence, replay, or durable cursor. Each subscription has a bounded buffer of 1,024 items or 32 MiB. Slow consumers receive `activity_overflow`. Transport loss ends the subscription. Closing a subscription or client leaves accepted work running. Native transcript storage remains persistent and can grow.
 
-Extensions load from `<cwd>/.pid/extensions/` as native default exports. Files are sorted, and supported suffixes are `.js`, `.mjs`, `.ts`, and `.mts`. Native package imports share the SDK's pinned runtime. Restart the daemon after extension edits. All harnesses share the daemon process and its failure boundary.
+Extensions load from `<cwd>/.pid/extensions/` as native Durable default exports, either one object or an array. Supported direct files are `.js`, `.mjs`, `.ts`, and `.mts`, excluding `.d.ts` and `.d.mts`. For each immediate folder, `package.json` can declare `"pi": { "extensions": ["./src/main.ts"] }` with explicit relative module paths. That declaration takes precedence, including an empty array. Otherwise PID selects `index.ts`, `index.js`, `index.mts`, or `index.mjs`, in that order. Helper modules load through imports, without recursive discovery or manifest glob expansion.
+
+Entry-point paths are sorted and deduplicated by real path, including symlinks. Invalid manifests, missing declared files, and load failures prevent harness startup with the affected path. Users place extensions in the folder and install their dependencies themselves. PID never downloads, clones, updates, or installs extension packages. Pi coding-agent factory exports require adaptation to Durable.
+
+Native package imports from within the project share the SDK's pinned runtime. External symlink targets use normal Node resolution and need their own dependencies. Restart the daemon after extension edits. All harnesses share the daemon process and its failure boundary.
 
 Stopped metadata reads pause execution but require a writable SQLite connection for Pi Durable 1.5.2 initialization bookkeeping. No tasks resume during those reads.

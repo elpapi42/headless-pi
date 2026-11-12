@@ -42,7 +42,7 @@ export function table(headers: string[], rows: unknown[][]): string {
     .join("\n");
 }
 export function harnessList(items: HarnessInfo[]): string {
-  if (!items.length) return "No harnesses. Start one with: pid harness start .";
+  if (!items.length) return "No harnesses. Start one with: pid harness start";
   const errors = items.some((item) => item.error);
   return table(
     [
@@ -94,10 +94,14 @@ export function conversations(page: ConversationPage, ref: string): string {
       : "")
   );
 }
-export function sent(receipt: SendReceipt): string {
+export function sent(
+  receipt: SendReceipt,
+  harness: string,
+  conversation: number,
+): string {
   const identity = `Submission ${receipt.submissionId} (request ${plain(receipt.requestId)})`;
   if (!receipt.settlement)
-    return `${identity} accepted. Use pid watch to see live activity.`;
+    return `${identity} accepted. Use pid watch -H ${plain(shellArgument(harness))} -c ${conversation} to see live activity.`;
   return receipt.settlement.status === "done"
     ? `${identity} completed.`
     : `${identity} ended without an answer: ${plain(receipt.settlement.reason)}.`;

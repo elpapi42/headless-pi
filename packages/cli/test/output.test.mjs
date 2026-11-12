@@ -6,7 +6,17 @@ import {
   failure,
   harnessList,
   conversations,
+  sent,
 } from "../dist/output.js";
+
+test("nonblocking send guidance quotes its explicit target and removes terminal controls", () => {
+  const receipt = { submissionId: 3, requestId: "request-1" };
+  assert.equal(
+    sent(receipt, "worker's workspace", 7),
+    `Submission 3 (request request-1) accepted. Use pid watch -H 'worker'\\''s workspace' -c 7 to see live activity.`,
+  );
+  assert.ok(!sent(receipt, "worker\u001b[31m", 7).includes("\u001b"));
+});
 
 test("human activity renders every type, preserves linkage, and blocks terminal control sequences", () => {
   const unsafe =

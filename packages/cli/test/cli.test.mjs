@@ -109,6 +109,18 @@ test("invalid arguments fail before connecting and use the requested output mode
     ["conversation", "list", "worker", "--limit", "0"],
     ["harness", "create"],
     ["harness", "list", "extra"],
+    ["send", "two", "arguments"],
+    ["send", "worker", "1", "hello", "-H", "another"],
+    ["send", "worker", "1", "hello", "-c", "2"],
+    ["send", "hello", "-H", "worker", "-H", "another"],
+    ["send", "hello", "-c", "1", "-c", "2"],
+    ["send", "hello", "-c", "0"],
+    ["watch", "worker", "-H", "another"],
+    ["harness", "stop", "worker", "-H", "another"],
+    ["harness", "start", "worker", "-H", "another"],
+    ["conversation", "list", "worker", "-H", "another"],
+    ["compact", "worker"],
+    ["abort", "worker", "1", "-c", "2"],
   ]) {
     for (const json of [false, true]) {
       await assert.rejects(
@@ -136,5 +148,21 @@ test("invalid arguments fail before connecting and use the requested output mode
         },
       );
     }
+  }
+});
+
+test("contextual command help explains targets and preserves harness-wide watch", async () => {
+  for (const command of [
+    ["harness", "start"], ["harness", "stop"], ["harness", "destroy"],
+    ["conversation", "create"], ["conversation", "list"],
+    ["send"], ["watch"], ["compact"], ["abort"],
+  ]) {
+    const result = await exec(process.execPath, [cli, ...command, "--help", "--json"], { env });
+    const help = JSON.parse(result.stdout);
+    assert.ok(help.options.some((option) => option.flags === "-H, --harness <id|name>"));
+    if (["send", "watch", "compact", "abort"].includes(command[0]))
+      assert.ok(help.options.some((option) => option.flags === "-c, --conversation <id>"));
+    if (command[0] === "watch")
+      assert.match(help.options.find((option) => option.flags.includes("--conversation")).description, /all conversations/);
   }
 });

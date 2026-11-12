@@ -10,17 +10,17 @@ The package has not been published. From this repository, build with `npm run bu
 pid --help
 pid daemon start
 pid auth login openai
-pid harness start . --name worker
-pid conversation create worker --model openai/gpt-6-luna
+pid harness start --name worker
+pid conversation create --model openai/gpt-6-luna
 ```
 
 Choose OAuth with the arrow keys and Enter to sign in through the browser, or choose API key to enter a key. Open the displayed authorization URL. Secrets and manual callback codes stay hidden. Select an available model for your provider and account.
 
-Use the numeric conversation ID returned by creation. Watch new activity in one terminal, then send a message from another:
+Inside the project directory, watch new activity in one terminal, then send a message from another:
 
 ```sh
-pid watch worker --conversation 2
-pid send worker 2 'Inspect this project' --wait
+pid watch
+pid send 'Inspect this project' --wait
 ```
 
 Send is non-blocking by default. `--wait` reports native submission settlement. Watch shows agent replies, thinking, tool calls, results, and image descriptions. It does not stream tokens or replay history. Ctrl+C closes only the watch listener and leaves accepted work running.
@@ -29,19 +29,27 @@ Send is non-blocking by default. `--wait` reports native submission settlement. 
 
 ```text
 pid daemon start [--state-dir <path>]
-pid harness start <path|id|name> [--name <name>]
+pid harness start [path|id|name] [--name <name>] [-H <harness>]
 pid harness list
-pid harness stop <harness>
-pid harness destroy <harness>
-pid conversation create <harness> --model <provider/model>
-pid conversation create <harness> --fork <conversation> [--at <entry>] [--model <provider/model>]
-pid conversation list <harness> [--limit <n>] [--cursor <token>]
-pid send <harness> <conversation> <message> [--when-busy <follow-up|steer|reject>] [--when-idle <run|reject>] [--request-id <id>] [--wait]
-pid watch <harness> [--conversation <id>]
-pid compact <harness> <conversation> [--instructions <text>] [--wait]
-pid abort <harness> <conversation> [--background]
+pid harness stop [harness] [-H <harness>]
+pid harness destroy [harness] [-H <harness>]
+pid conversation create [harness] [-H <harness>] --model <provider/model>
+pid conversation create [harness] [-H <harness>] --fork <conversation> [--at <entry>] [--model <provider/model>]
+pid conversation list [harness] [-H <harness>] [--limit <n>] [--cursor <token>]
+pid send <message> [-H <harness>] [-c <conversation>] [--when-busy <follow-up|steer|reject>] [--when-idle <run|reject>] [--request-id <id>] [--wait]
+pid watch [harness] [-H <harness>] [-c <conversation>]
+pid compact [-H <harness>] [-c <conversation>] [--instructions <text>] [--wait]
+pid abort [-H <harness>] [-c <conversation>] [--background]
 pid auth login <provider>
 ```
+
+`-H` is short for `--harness`. `-c` is short for `--conversation`. Complete positional forms remain supported: `pid send worker 2 'Continue'`, `pid compact worker 2`, and `pid abort worker 2`. Conflicting positional and flag targets, or conflicting repeated target flags, fail before connecting. Quote a message containing spaces as one argument. Two-position partial send forms are not accepted; use target flags instead.
+
+Omitted harnesses resolve from an exact canonical match of the current directory, including stopped harnesses. Parent directories are not searched. `harness start` with no target starts the current directory. Its `-H` flag selects an existing harness. Explicit targets work from any directory and take priority over context. The CLI saves no current or last-used target.
+
+For `send`, `compact`, and `abort`, an omitted conversation selects the harness's only stored conversation. Zero or multiple conversations require an explicit action. `watch` infers only its harness and watches all conversations unless `-c` is supplied. `conversation create` and `list` do not require a conversation target. No operation other than `harness start` starts a harness, and no operation other than `conversation create` creates a conversation.
+
+Missing and ambiguous context returns actionable errors. JSON errors use `harness_context_missing`, `harness_ambiguous`, `conversation_context_missing`, or `conversation_ambiguous`, with candidates and an explicit command example in `details`. Conversation ambiguity reports up to two IDs and `more: true` when another page exists. Human receipts identify the resolved targets. Harness listing, daemon commands, and authentication remain global.
 
 The two creation forms are one command, for 12 operations. Every command accepts `--json`. Get command-specific arguments, options, and examples with `pid harness start --help` or `pid help harness start`. `pid --version` shows the installed version. Help and version also support `--json`.
 

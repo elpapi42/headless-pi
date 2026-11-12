@@ -118,7 +118,11 @@ No built-in system prompt, skills loader, or "AGENTS.md" loader is required.
 
 Users supply these capabilities through extensions.
 
-Extension files load in sorted filename order directly from ".pid/extensions/". Supported suffixes are ".js", ".mjs", ".ts", and ".mts", excluding TypeScript declaration files. Each file default-exports one native Durable extension or an array. TypeScript uses Node-supported erasable syntax. Native "@earendil-works/*" imports resolve through the installed SDK's pinned runtime packages, including in projects without an npm installation. Other dependencies use normal Node resolution. Extension code changes require a daemon restart because Node caches imports.
+Extension discovery supports direct files and immediate folders inside ".pid/extensions/". Supported module suffixes are ".js", ".mjs", ".ts", and ".mts", excluding ".d.ts" and ".d.mts" declarations. A folder's "package.json" can declare "pi.extensions" as an array of explicit relative module paths. This declaration takes precedence, including an empty array that selects no entry points. Without a declaration, select the first available "index.ts", "index.js", "index.mts", or "index.mjs", in that order. Discovery does not recurse into helper folders or expand manifest globs. Entry points import helper modules normally.
+
+Sort entry-point paths and deduplicate by real path so symlink aliases load once. Invalid manifests, missing declared entry files, import failures, and invalid exports prevent harness startup and identify the affected path. A missing extension directory selects no extensions. Users place or clone extension files and folders themselves and install their dependencies themselves. PID does not download, clone, update, or install extension packages.
+
+Each entry point default-exports one native Durable extension or an array. Normal Pi coding-agent factory exports require adaptation to Durable. TypeScript uses Node-supported erasable syntax. Native "@earendil-works/*" imports from inside the project resolve through the installed SDK's pinned runtime packages, including in projects without an npm installation. Other dependencies use normal Node resolution. Symlink targets outside the project use normal Node resolution for all imports and need their own dependencies. Extension code changes require a daemon restart because Node caches imports.
 
 Lifecycle
 
@@ -152,6 +156,12 @@ The CLI is human-first. Commander defines commands, validates arguments, and gen
 
 Every command accepts the optional global "--json" flag, before or after its command path. Human output is the default, including when redirected. "--json" selects structured machine output and disables terminal UI, colors, and progress decoration. "pid --help", "pid <command> --help", "pid help <command>", and "pid --version" are human-readable by default and also accept "--json".
 
+Harness-scoped commands share CLI target resolution through the public SDK. Explicit targets work from any directory and take priority over context. Applicable commands accept "-H, --harness <id|name>" and single-conversation operations accept "-c, --conversation <id>". "watch" accepts the conversation flag as a filter. Existing complete positional forms remain valid. Conflicting target inputs fail before connecting. No SDK API, daemon protocol, or LMDB schema change is required.
+
+An omitted harness matches the canonical current directory exactly against registered harness directories, including stopped harnesses. Do not search parent directories or save a current or last-used target. "harness start" with no target starts the current directory, while its harness flag selects an existing harness. For "send", "compact", and "abort", an omitted conversation selects only when the resolved harness has exactly one stored conversation. Read at most two conversation records, following pagination as needed. Do not choose the latest or active conversation, create a conversation implicitly, or start a stopped harness implicitly.
+
+Missing or ambiguous context returns an actionable error with candidate IDs/names and an explicit command example. Machine codes are "harness_context_missing", "harness_ambiguous", "conversation_context_missing", and "conversation_ambiguous". Details include the relevant directory or harness, candidates, and example. Conversation candidates are limited to two IDs, with "more: true" when another page exists. Human receipts identify resolved targets. "watch" remains harness-wide unless filtered. Harness listing, daemon commands, and authentication stay global.
+
 Daemon
 
 pid daemon start [--state-dir <path>]
@@ -162,20 +172,20 @@ It resolves and saves the state location, installs or updates the OS service, en
 
 Harnesses
 
-pid harness start <path|id|name> [--name <name>]
+pid harness start [path|id|name] [--name <name>] [-H <harness>]
 pid harness list
-pid harness stop <harness>
-pid harness destroy <harness>
+pid harness stop [harness] [-H <harness>]
+pid harness destroy [harness] [-H <harness>]
 
 "start" is idempotent. Harnesses have no model setting or model default. "stop" preserves execution data. "destroy" reconciles to absence before unregistering the harness. A harness reference accepts its ID or name.
 
 Conversations
 
-pid conversation create <harness> --model <provider/model>
-pid conversation create <harness> --fork <conversation> [--model <provider/model>]
-pid conversation create <harness> --fork <conversation> --at <entry> [--model <provider/model>]
+pid conversation create [harness] [-H <harness>] --model <provider/model>
+pid conversation create [harness] [-H <harness>] --fork <conversation> [--model <provider/model>]
+pid conversation create [harness] [-H <harness>] --fork <conversation> --at <entry> [--model <provider/model>]
 
-pid conversation list <harness> [--limit <n>] [--cursor <token>]
+pid conversation list [harness] [-H <harness>] [--limit <n>] [--cursor <token>]
 
 Models are configured per conversation. A new conversation receives its model through the SDK creation options or CLI "--model" flag. Pi Durable persists that model in its native per-conversation agent configuration in the harness's SQLite database. LMDB contains no model or conversation records.
 
@@ -204,9 +214,9 @@ Pi Durable 1.5.2 implementation constraint: "Harness.open({ readOnly: true })" p
 
 Sending instructions
 
-pid send <harness> <conversation> <message>
+pid send <message> [-H <harness>] [-c <conversation>]
 
-pid send <harness> <conversation> <message> \
+pid send <message> [-H <harness>] [-c <conversation>] \
   [--when-busy <follow-up|steer|reject>] \
   [--when-idle <run|reject>] \
   [--request-id <id>] \
@@ -222,7 +232,7 @@ Without "--wait", return the durable submission ID. With it, wait for settlement
 
 Activity streaming
 
-pid watch <harness> [--conversation <id>]
+pid watch [harness] [-H <harness>] [-c <conversation>]
 
 Stream normalized live agent activity from all conversations in the harness, including conversations created by extensions. The optional flag filters one conversation. The SDK exposes the same stream as an async iterable. The CLI renders readable, labeled activity by default. With "--json", it writes exactly one unchanged JSON activity object per stdout line. Human rendering removes terminal control sequences and describes images without printing their base64 data. The activity contract is the same in both modes.
 
@@ -256,11 +266,11 @@ Pi Durable still persists its native transcript, task checkpoints, and configure
 
 Execution controls
 
-pid compact <harness> <conversation> \
+pid compact [-H <harness>] [-c <conversation>] \
   [--instructions <text>] [--wait]
 
-pid abort <harness> <conversation>
-pid abort <harness> <conversation> --background
+pid abort [-H <harness>] [-c <conversation>]
+pid abort [-H <harness>] [-c <conversation>] --background
 
 Map to Pi Durable's native compaction and abort operations.
 
@@ -369,7 +379,7 @@ Gateways communicate exclusively through the SDK. They do not embed Pi Durable o
 
 - HTTP or WebSocket APIs.
 - Built-in third-party gateways.
-- Web or graphical interfaces.
+- Production web or graphical interfaces. A disposable, local-only SDK playground may support development and testing.
 - Built-in agent configuration framework.
 - Automatic skills, system-prompt, or "AGENTS.md" loading.
 - Global extensions or agent profiles.

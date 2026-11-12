@@ -41,16 +41,19 @@ After installing the CLI:
 ```sh
 pid daemon start
 pid auth login openrouter
-pid harness start /absolute/path/to/project --name worker
-pid conversation create worker --model openrouter/openai/gpt-4.1-nano
+cd /absolute/path/to/project
+pid harness start --name worker
+pid conversation create --model openrouter/openai/gpt-4.1-nano
 ```
 
-Use the returned numeric conversation ID in subsequent commands. Start a watch in one terminal, then send a message from another:
+Inside the project, start a watch in one terminal, then send a message from another:
 
 ```sh
-pid watch worker --conversation 1
-pid send worker 1 'Inspect this project' --wait
+pid watch
+pid send 'Inspect this project' --wait
 ```
+
+Commands infer a harness from the exact canonical current directory. Commands that need one conversation select it only when the harness has exactly one. Use `-H, --harness` and `-c, --conversation` to supply targets from any directory, for example `pid send 'Continue' -H worker -c 2`. Existing explicit positional forms still work. Missing or ambiguous context returns an error with a command example. Sending never creates conversations or starts stopped harnesses. `watch` remains harness-wide unless filtered. Harness listing, daemon commands, and authentication stay global.
 
 The CLI uses Commander for commands and help, and Inquirer for terminal prompts. Commands show readable tables and messages by default. Use `pid <command> --help` or `pid help <command>` for examples. Human output remains the default when redirected.
 
@@ -60,9 +63,23 @@ For OpenAI account login, run `pid auth login openai`, use the arrow keys to cho
 
 See the [CLI reference](packages/cli/README.md), [SDK API and examples](packages/sdk/README.md), and [full specification](vision.md).
 
+## Local web playground
+
+Run `npm run web` and open <http://127.0.0.1:4310> to manage harnesses and conversations and view live chat activity through the SDK. It uses your existing daemon and provider login. Run `npm run web:demo` for an isolated, temporary faux-model demo on port 4311 without provider calls. See the [playground instructions](playground/web/README.md). This is a local development client, not a hosted service.
+
 ## Extensions and activity
 
-PID loads sorted `.js`, `.mjs`, `.ts`, and `.mts` files directly inside `<cwd>/.pid/extensions/`. Each file must default-export a native Durable extension or an array of extensions. TypeScript must use Node-supported erasable syntax. Native `@earendil-works/*` imports resolve from the installed SDK, so a project does not need its own npm installation for those imports. Other dependencies follow normal Node resolution.
+PID discovers local extension entry points inside `<cwd>/.pid/extensions/`:
+
+- Direct `.js`, `.mjs`, `.ts`, and `.mts` files, excluding `.d.ts` and `.d.mts` declarations.
+- Immediate folders with a `package.json` containing `"pi": { "extensions": ["./src/main.ts"] }`. Entries are explicit relative paths to supported module files. An empty array selects no extensions.
+- Immediate folders without that declaration, using the first available `index.ts`, `index.js`, `index.mts`, or `index.mjs`, in that order.
+
+PID sorts entry-point paths and loads each real file once, including when symlinks or manifest entries refer to it more than once. Discovery stops after the immediate folders. Entry points import helper modules normally. Invalid manifests, missing declared files, and load failures prevent harness startup and report the affected path.
+
+Place or clone extensions into this folder yourself and install their dependencies yourself. PID does not download, clone, update, or install packages. Manifest paths do not expand globs.
+
+Each entry point must default-export a native Durable extension or an array of extensions. Pi coding-agent factory extensions need adaptation to Durable. TypeScript must use Node-supported erasable syntax. Native `@earendil-works/*` imports from files within the project resolve from the installed SDK. Other dependencies follow normal Node resolution. Symlinked code outside the project follows normal Node resolution for all imports and must have its own dependencies available.
 
 ```js
 // .pid/extensions/hello.mjs

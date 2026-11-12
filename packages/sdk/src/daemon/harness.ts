@@ -1,4 +1,3 @@
-import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { registerHooks } from "node:module";
@@ -27,6 +26,7 @@ import type {
 } from "../types.js";
 import { idField, PidError, textField } from "../protocol.js";
 import { Activities } from "./activities.js";
+import { discoverExtensions } from "./extensions.js";
 export function modelRef(value: string): {
   provider: string;
   modelId: string;
@@ -101,39 +101,31 @@ export class Runtime {
       });
       try {
         const directory = join(spec.cwd, ".pid", "extensions");
-        let files: string[];
-        try {
-          files = (await readdir(directory))
-            .filter(
-              (file) =>
-                /\.(?:m?js|m?ts)$/.test(file) && !file.endsWith(".d.ts"),
+        for (const file of await discoverExtensions(directory)) {
+          try {
+            const module = await import(pathToFileURL(file).href);
+            const exports: unknown[] = Array.isArray(module.default)
+              ? module.default
+              : [module.default];
+            if (
+              exports.some(
+                (extension) =>
+                  !extension ||
+                  typeof extension !== "object" ||
+                  typeof (extension as Extension).name !== "string",
+              )
             )
-            .sort();
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code === "ENOENT") files = [];
-          else throw error;
-        }
-        for (const file of files) {
-          const module = await import(
-            pathToFileURL(join(directory, file)).href
-          );
-          const exports: unknown[] = Array.isArray(module.default)
-            ? module.default
-            : [module.default];
-          if (
-            exports.some(
-              (extension) =>
-                !extension ||
-                typeof extension !== "object" ||
-                typeof (extension as Extension).name !== "string",
-            )
-          )
+              throw new Error(
+                "Must default-export a Durable extension or array of extensions",
+              );
+            for (const extension of exports)
+              registry.install(extension as Extension);
+          } catch (error) {
             throw new PidError(
               "invalid_extension",
-              `Extension ${file} must default-export a Durable extension or array of extensions`,
+              `Failed to load extension ${file}: ${String(error)}`,
             );
-          for (const extension of exports)
-            registry.install(extension as Extension);
+          }
         }
       } catch (error) {
         hooks.deregister();

@@ -104,7 +104,9 @@ try {
     consumer,
     `
 import assert from "node:assert/strict";
-import { connect, startDaemon } from "@elpapi42/pid-sdk";
+import { connect, startDaemon, stopDaemon, restartDaemon } from "@elpapi42/pid-sdk";
+assert.equal(typeof stopDaemon,"function");
+assert.equal(typeof restartDaemon,"function");
 let client;
 for(let attempt=0;attempt<50;attempt++) {
   try { client=await connect({timeoutMs:300}); break; } catch { await new Promise(resolve=>setTimeout(resolve,30)); }
@@ -139,7 +141,13 @@ try {
   await writeFile(
     join(sdkProject, "types.ts"),
     `
-import {connect, type Activity, type WatchOptions} from "@elpapi42/pid-sdk";
+import {connect, stopDaemon, restartDaemon, type Activity, type WatchOptions, type DaemonInfo} from "@elpapi42/pid-sdk";
+const stopped:{stopped:true}=await stopDaemon({timeoutMs:5000});
+const restarted:DaemonInfo=await restartDaemon({timeoutMs:5000});
+// @ts-expect-error Only daemon start accepts a state directory.
+await stopDaemon({stateDir:"/tmp/other"});
+// @ts-expect-error Only daemon start accepts a state directory.
+await restartDaemon({stateDir:"/tmp/other"});
 const client=await connect();
 await client.conversations.create("packed",{model:"provider/model",extensions:{add:["optional"],remove:[]}});
 await client.conversations.configure("packed",1,{extensions:null});
@@ -193,6 +201,8 @@ await client.close();
   const pid = join(cliProject, "node_modules", ".bin", "pid");
   assert.equal((await execute(pid, ["--version"], { env })).stdout, "0.1.0\n");
   assert.match((await execute(pid, ["--help"], { env })).stdout, /Usage: pid/);
+  assert.match((await execute(pid, ["daemon", "stop", "--help"], {env})).stdout, /uninstall/);
+  assert.match((await execute(pid, ["daemon", "restart", "--help"], {env})).stdout, /Restart/);
   const version = await execute(pid, ["--version", "--json"], { env });
   assert.equal(JSON.parse(version.stdout).version, "0.1.0");
   assert.match(

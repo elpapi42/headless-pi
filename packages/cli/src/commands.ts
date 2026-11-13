@@ -6,7 +6,7 @@ import {
   InvalidArgumentError,
   Option,
 } from "commander";
-import { connect, startDaemon, PidError } from "@elpapi42/pid-sdk";
+import { connect, startDaemon, stopDaemon, restartDaemon, PidError } from "@elpapi42/pid-sdk";
 import type {
   Client,
   ConversationOptions,
@@ -241,6 +241,24 @@ export async function run(
         );
       }),
     "  pid daemon start\n  pid daemon start --state-dir /path/to/state",
+  );
+  examples(
+    daemon.command("stop")
+      .description("Stop the daemon and uninstall its systemd service. Preserve data and credentials.")
+      .action(async () => {
+        const result = await stopDaemon();
+        await report(result, "Daemon stopped and systemd service uninstalled. Data and credentials preserved.");
+      }),
+    "  pid daemon stop\n  pid daemon stop --json",
+  );
+  examples(
+    daemon.command("restart")
+      .description("Restart the installed daemon with its saved configuration and wait for harness recovery.")
+      .action(async () => {
+        const info = await restartDaemon();
+        await report(info, `Daemon restarted and ready (PID ${info.pid}).\nState directory: ${output.plain(info.stateDir)}`);
+      }),
+    "  pid daemon restart\n  pid daemon restart --json",
   );
 
   const harness = group("harness", "Start, list, stop, or destroy harnesses");

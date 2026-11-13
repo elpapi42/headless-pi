@@ -29,6 +29,8 @@ Send is non-blocking by default. `--wait` reports native submission settlement. 
 
 ```text
 pid daemon start [--state-dir <path>]
+pid daemon stop
+pid daemon restart
 pid harness start [path|id|name] [--name <name>]
 pid harness list
 pid harness stop [harness]
@@ -56,9 +58,13 @@ For `send`, `compact`, `abort`, and `conversation configure`, an omitted convers
 
 Missing and ambiguous context returns actionable errors. JSON errors use `harness_context_missing`, `harness_ambiguous`, `conversation_context_missing`, or `conversation_ambiguous`, with candidates and an explicit command example in `details`. Conversation ambiguity reports up to two IDs and `more: true` when another page exists. Human receipts identify the resolved targets. Harness listing, daemon commands, and authentication remain global.
 
-The two creation forms are one command, for 13 operations. Every command accepts `--json`. Get command-specific arguments, options, and examples with `pid harness start --help` or `pid help harness start`. `pid --version` shows the installed version. Help and version also support `--json`.
+The two creation forms are one command, for 15 operations. Every command accepts `--json`. Get command-specific arguments, options, and examples with `pid harness start --help` or `pid help harness start`. `pid --version` shows the installed version. Help and version also support `--json`.
 
 `daemon start` writes or updates the managed systemd user unit, enables startup and lingering, starts the service, and checks ZeroMQ readiness. Only this command accepts `--state-dir`. The default is `~/.pid`, and the unit saves the location. A different location conflicts with a running daemon.
+
+`daemon stop` uninstalls the service: disable persistent and runtime startup, stop the daemon, delete its managed unit, reload systemd, and verify removal. Already uninstalled succeeds. JSON output is `{"stopped":true}`. State, conversations, credentials, project files, installed packages, and harness desired states are preserved. User lingering stays enabled for other services. PID will not start at reboot without its service. To reuse a custom state directory after reinstalling, pass `--state-dir` to `daemon start` again.
+
+`daemon restart` preserves the unit, startup enablement, and saved state directory. It restarts the installed service, including when stopped, and waits for daemon readiness and harness recovery. Missing installation returns `daemon_not_installed`; run `pid daemon start` to reinstall. Neither stop nor restart accepts `--state-dir`. They use the SDK without requiring a connection and share start's service-control lock. Failures are explicit and partial uninstall can be retried.
 
 Harness references use a six-character ID or unique name. Start also accepts a directory relative to the caller. Start is idempotent. Stop preserves data. Destroy deletes managed execution data and preserves the project and shared credentials. Harness tables show desired and observed state, plus recovery errors when present.
 
@@ -116,4 +122,4 @@ Errors use stderr and a nonzero exit code. With `--json`, their existing shape i
 
 `pid auth login openai --json` uses structured prompts and instructions on stderr, with newline-separated answers from stdin. Select prompts accept their option ID, such as `oauth` or `api_key`. Stdout contains only the final result. Machine-mode terminal input has no visible widgets and does not echo secrets. Human prompts require a terminal when input is needed. Cancellation restores terminal state and exits with code 130.
 
-Closing the CLI does not stop harnesses or accepted work. Use `systemctl --user stop pid.service` or `systemctl --user restart pid.service` to manage the daemon. Read its logs with `journalctl --user -u pid.service`.
+Closing the CLI does not stop harnesses or accepted work. Use `pid daemon restart` to reload extensions and configuration. Use `pid daemon stop` to stop the daemon and uninstall its boot service. Restart disconnects existing SDK clients and watchers. Read logs with `journalctl --user -u pid.service`.

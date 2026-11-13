@@ -47,6 +47,24 @@ try {
 
 `connect()` never starts the daemon. Imports and package installation have no service side effects. `startDaemon({ stateDir?, timeoutMs? })` saves service configuration and checks readiness. `connect({ timeoutMs? })` changes the ordinary RPC timeout, which defaults to 30 seconds. Wait operations have no completion timeout and still detect connection loss.
 
+## Daemon service
+
+Daemon service functions are standalone exports and work without `connect()`:
+
+```ts
+import { startDaemon, stopDaemon, restartDaemon } from "@elpapi42/pid-sdk";
+
+await startDaemon({ stateDir: "/path/to/state" });
+const info = await restartDaemon({ timeoutMs: 60_000 });
+await stopDaemon(); // { stopped: true }, service uninstalled.
+```
+
+`stopDaemon({ timeoutMs? })` disables persistent and runtime boot startup, stops the service, removes its managed unit, reloads systemd, and verifies removal. It succeeds when already uninstalled and reports partial failures so callers can retry. Data, credentials, project files, npm packages, and harness desired states remain intact. User lingering remains enabled for other services.
+
+`restartDaemon({ timeoutMs? })` preserves the existing unit and saved state directory. It starts an installed but stopped service, waits for the daemon process reported by systemd, and reports harness recovery failures. A missing installation returns `daemon_not_installed`; call `startDaemon()` to reinstall. Reconnect SDK clients and watches after restart.
+
+All three operations share the bootstrap lock. Stop and restart reject unsupported options, including `stateDir`. Only PID-managed units owned by the current user are controlled; symlinked unit files and units loaded from another location return `service_conflict`. Stop removes the saved custom state-directory choice with the unit, so pass `stateDir` again when reinstalling to reuse that location.
+
 ## API
 
 | Method | Arguments and result |

@@ -60,7 +60,7 @@ test("help and version support JSON with either flag order and every command acc
     const result = await exec(process.execPath, [cli, ...args], { env });
     const help = JSON.parse(result.stdout);
     assert.equal(help.command, "pid");
-    assert.equal(help.commands.length, 13);
+    assert.equal(help.commands.length, 15);
     assert.equal(result.stderr, "");
   }
   for (const args of [
@@ -74,6 +74,8 @@ test("help and version support JSON with either flag order and every command acc
     );
   for (const command of [
     ["daemon", "start"],
+    ["daemon", "stop"],
+    ["daemon", "restart"],
     ["harness", "start"],
     ["harness", "list"],
     ["harness", "stop"],
@@ -102,6 +104,8 @@ test("help and version support JSON with either flag order and every command acc
 test("invalid arguments fail before connecting and use the requested output mode", async () => {
   for (const args of [
     ["harness", "list", "--state-dir", "/tmp/unused"],
+    ["daemon", "stop", "--state-dir", "/tmp/unused"],
+    ["daemon", "restart", "--state-dir", "/tmp/unused"],
     ["send"],
     ["conversation", "create", "worker"],
     ["conversation", "create", "worker", "--model", "p/m", "--at", "2"],

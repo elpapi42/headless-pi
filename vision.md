@@ -189,10 +189,18 @@ Missing or ambiguous context returns an actionable error with candidate IDs/name
 Daemon
 
 pid daemon start [--state-dir <path>]
+pid daemon stop
+pid daemon restart
 
 Starts or ensures the local daemon and its boot-time service integration.
 
 It resolves and saves the state location, installs or updates the OS service, enables boot startup and restart, starts the daemon, and waits for readiness. If the matching daemon already runs, it checks readiness and returns. Service setup failures and harness recovery failures are explicit. The command exits while the daemon stays running.
+
+"stop" uninstalls the managed systemd service. It disables persistent and runtime startup, requests shutdown, verifies that the service stopped, removes the managed unit, reloads systemd, and verifies removal and daemon unavailability. An already uninstalled service succeeds. Partial cleanup failures return explicit errors; another call retries cleanup. Stop preserves all state, credentials, project files, installed npm packages, and harness desired states. User lingering stays enabled because other user services can require it. Without its unit, PID cannot start automatically at reboot.
+
+"restart" requires an existing PID-managed unit and preserves its contents, boot enablement, and saved state directory. It restarts that service, including when currently stopped, and waits for the new daemon process to report readiness and complete harness recovery. A missing installation returns "daemon_not_installed" and directs the user to "pid daemon start". Recovery failures are explicit. All active SDK connections and watchers must reconnect after restart.
+
+Both commands use standalone SDK service operations, without connecting to the daemon first. They support "--json" and accept no state-directory option. Only "start" installs or changes service configuration. Stop removes the saved state-directory choice with the unit; a later start must receive "--state-dir" again to reuse a custom location.
 
 Harnesses
 
@@ -353,7 +361,7 @@ Every CLI command delegates to the SDK. The CLI parses arguments, handles termin
 
 Agreed SDK surface
 
-The SDK and CLI are independently distributed packages, configured locally as "@elpapi42/pid-sdk" and "@elpapi42/pid-cli". These packages have not been published. The CLI executable remains "pid". "startDaemon(options?)" handles service bootstrap, with optional "stateDir". "connect()" connects to the fixed per-user endpoint and returns a client. The client has no state-directory option.
+The SDK and CLI are independently distributed packages, configured locally as "@elpapi42/pid-sdk" and "@elpapi42/pid-cli". These packages have not been published. The CLI executable remains "pid". "startDaemon(options?)" handles service bootstrap, with optional "stateDir". "stopDaemon({ timeoutMs? }?)" uninstalls the managed service and returns "{ stopped: true }". "restartDaemon({ timeoutMs? }?)" restarts an existing installation and returns "DaemonInfo" after recovery. These are standalone exports. "connect()" connects to the fixed per-user endpoint and returns a client. The client has no state-directory option.
 
 | SDK method | Arguments and behavior |
 | --- | --- |
@@ -546,7 +554,7 @@ The daemon stays in the foreground while systemd supervises its process. "Restar
 
 Bootstrap is idempotent. If the matching service already runs with unchanged configuration and boot integration is complete, check readiness and return without rewriting its unit or restarting it. A running process alone does not prove that the service is enabled or user lingering is configured; complete missing setup steps or return their errors. Updating a unit requires "daemon-reload". Applying a changed executable configuration to a running process also requires an explicit "systemctl --user restart pid.service", followed by the readiness check. A conflicting state-directory request follows the existing "state_dir_conflict" rule.
 
-The SDK serializes bootstrap through a separate kernel lock and private bootstrap process entry. A changed unit retains a pending-readiness comment until setup and recovery succeed. A later call retries an interrupted application. Clearing that comment also reloads the unit.
+The SDK serializes start, stop, and restart through the same separate kernel lock and private bootstrap process entry. A changed unit retains a pending-readiness comment until setup and recovery succeed. A later call retries an interrupted application. Clearing that comment also reloads the unit. Service control refuses unmarked, symlinked, foreign-owned unit files and units loaded from another location. Restart validates readiness against systemd's MainPID and the saved state directory. Stop verifies shutdown and boot disablement before deleting the unit, then verifies its absence. Service command, file-removal, timeout, and recovery failures are reported instead of claiming success. No service-control operation modifies harness desired states.
 
 Standalone binary distribution is possible separately, but native dependencies such as LMDB and ZeroMQ require additional platform packaging. It is outside the initial distribution scope.
 

@@ -112,7 +112,7 @@ test("invalid arguments fail before connecting and use the requested output mode
     ["send", "two", "arguments"],
     ["send", "worker", "1", "hello", "-H", "another"],
     ["send", "worker", "1", "hello", "-c", "2"],
-    ["send", "hello", "-H", "worker", "-H", "another"],
+    ["send", "hello", "-h", "worker", "-h", "another"],
     ["send", "hello", "-c", "1", "-c", "2"],
     ["send", "hello", "-c", "0"],
     ["watch", "worker", "-H", "another"],
@@ -159,10 +159,66 @@ test("contextual command help explains targets and preserves harness-wide watch"
   ]) {
     const result = await exec(process.execPath, [cli, ...command, "--help", "--json"], { env });
     const help = JSON.parse(result.stdout);
-    assert.ok(help.options.some((option) => option.flags === "-H, --harness <id|name>"));
+    assert.equal(
+      help.options.some((option) => option.flags === "-h, --harness <id|name>"),
+      command[0] !== "harness",
+    );
+    assert.ok(help.options.some((option) => option.flags === "--help"));
+    assert.ok(!help.options.some((option) => option.flags === "-h, --help"));
+    assert.equal(help.arguments.length, command[0] === "harness" || command[0] === "send" ? 1 : 0);
     if (["send", "watch", "compact", "abort"].includes(command[0]))
       assert.ok(help.options.some((option) => option.flags === "-c, --conversation <id>"));
-    if (command[0] === "watch")
+    if (command[0] === "watch") {
       assert.match(help.options.find((option) => option.flags.includes("--conversation")).description, /all conversations/);
+      assert.equal(help.options.find((option) => option.flags === "--from <now|start|cursor>").default,"now");
+      assert.ok(!help.options.some((option) => option.flags.startsWith("--after")));
+    }
+  }
+});
+
+test("harness lifecycle commands reject named targets before connecting", async () => {
+  for (const action of ["start", "stop", "destroy"]) {
+    for (const flag of ["-h", "-H", "--harness"]) {
+      for (const json of [false, true]) {
+        await assert.rejects(
+          exec(process.execPath, [cli, "harness", action, flag, "worker", ...(json ? ["--json"] : [])], { env }),
+          (error) => {
+            assert.equal(error.stdout, "");
+            assert.equal(error.code, 1);
+            if (json) assert.equal(JSON.parse(error.stderr).error.code, "invalid_argument");
+            assert.match(error.stderr, /unknown option/);
+            return true;
+          },
+        );
+      }
+    }
+  }
+});
+
+
+test("other harness-scoped commands reject positional targets and uppercase flags", async () => {
+  const forms = [
+    ["conversation","create","worker","--model","p/m"],
+    ["conversation","list","worker"],
+    ["watch","worker"],
+    ["send","worker","2","hello"],
+    ["compact","worker","2"],
+    ["abort","worker","2"],
+    ["conversation","create","-H","worker","--model","p/m"],
+    ["conversation","list","-H","worker"],
+    ["watch","-H","worker"],
+    ["send","hello","-H","worker"],
+    ["compact","-H","worker"],
+    ["abort","-H","worker"],
+    ["watch","-h"],
+    ["watch","--after","cursor"],
+  ];
+  for (const args of forms) {
+    await assert.rejects(exec(process.execPath,[cli,...args,"--json"],{env}),error=>{
+      assert.equal(error.stdout,"");
+      assert.equal(error.code,1);
+      assert.equal(JSON.parse(error.stderr).error.code,"invalid_argument");
+      return true;
+    });
   }
 });

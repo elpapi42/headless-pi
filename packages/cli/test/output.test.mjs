@@ -13,7 +13,7 @@ test("nonblocking send guidance quotes its explicit target and removes terminal 
   const receipt = { submissionId: 3, requestId: "request-1" };
   assert.equal(
     sent(receipt, "worker's workspace", 7),
-    `Submission 3 (request request-1) accepted. Use pid watch -H 'worker'\\''s workspace' -c 7 to see live activity.`,
+    `Submission 3 (request request-1) accepted. Use pid watch -h 'worker'\\''s workspace' -c 7 to see live activity.`,
   );
   assert.ok(!sent(receipt, "worker\u001b[31m", 7).includes("\u001b"));
 });

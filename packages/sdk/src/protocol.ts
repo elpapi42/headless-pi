@@ -1,5 +1,5 @@
 import type { AuthEvent, ErrorInfo } from "./types.js";
-export const VERSION = 2;
+export const VERSION = 3;
 export const MAX_FRAME_BYTES = 32 * 1024 * 1024;
 export const MAX_QUEUE_BYTES = 32 * 1024 * 1024;
 export const MAX_QUEUE_ITEMS = 1024;
@@ -23,7 +23,7 @@ export const COMMANDS = [
 ] as const;
 export type Command = (typeof COMMANDS)[number];
 export type Request = {
-  v: 2;
+  v: 3;
   id: string;
   instance?: string;
   command: Command;
@@ -31,7 +31,7 @@ export type Request = {
 };
 export type Frame =
   | {
-      v: 2;
+      v: 3;
       instance: string;
       type: "response";
       id: string;
@@ -39,27 +39,27 @@ export type Frame =
       error?: ErrorInfo;
     }
   | {
-      v: 2;
+      v: 3;
       instance: string;
       type: "subscription.ready";
       subscriptionId: string;
     }
   | {
-      v: 2;
+      v: 3;
       instance: string;
       type: "subscription.end";
       subscriptionId: string;
       error?: ErrorInfo;
     }
   | {
-      v: 2;
+      v: 3;
       instance: string;
       type: "auth.event";
       id: string;
       event: AuthEvent;
     }
   | {
-      v: 2;
+      v: 3;
       instance: string;
       type: "auth.prompt";
       id: string;
@@ -67,7 +67,7 @@ export type Frame =
       prompt: unknown;
     }
   | {
-      v: 2;
+      v: 3;
       instance: string;
       type: "auth.prompt.cancel";
       id: string;

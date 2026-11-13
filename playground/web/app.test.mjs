@@ -216,7 +216,7 @@ test("selection requests history, reconnect resumes the last rendered cursor, an
   ui.nodes.get("reconnect").onclick();
   const resumed=ui.streams.at(-1);
   const params=new URLSearchParams(resumed.url.split("?")[1]);
-  assert.equal(params.get("after"),"cursor-1");assert.equal(params.has("from"),false);
+  assert.equal(params.get("from"),"cursor-1");assert.equal(params.has("after"),false);
   resumed.listeners.get("activity")({data:JSON.stringify(activity)});
   assert.equal(ui.nodes.get("feed").children.length,1);
   resumed.listeners.get("activity")({data:JSON.stringify({...activity,cursor:"cursor-2",text:"New answer"})});

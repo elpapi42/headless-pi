@@ -79,27 +79,31 @@ test("contextual CLI resolves local targets and explicit global targets without 
     assert.equal(faux.state.callCount, calls);
     assert.equal((await json("harness", "start")).id, harness.id);
 
-    // Explicit flags and complete legacy forms work outside the registered directory.
-    assert.equal((await jsonAt(elsewhere, "send", "Global flags", "-H", "worker", "-c", id, "--wait")).settlement.status, "done");
-    assert.equal((await jsonAt(elsewhere, "send", "worker", id, "Legacy", "--wait")).settlement.status, "done");
-    assert.deepEqual(await jsonAt(elsewhere, "abort", "-H", "worker", "-c", id), { aborted: true });
-    assert.equal((await jsonAt(elsewhere, "compact", "-H", "worker", "-c", id, "--wait")).outcome.status, "completed");
-    assert.equal((await jsonAt(elsewhere, "conversation", "list", "-H", "worker")).items[0].id, conversation.id);
-    assert.equal((await jsonAt(elsewhere, "harness", "start", "-H", "worker")).id, harness.id);
+    // Named harness targets work outside the registered directory, using either flag spelling.
+    assert.equal((await jsonAt(elsewhere, "send", "Global flags", "-h", "worker", "-c", id, "--wait")).settlement.status, "done");
+    assert.equal((await jsonAt(elsewhere, "send", "Long flag", "--harness", "worker", "-c", id, "--wait")).settlement.status, "done");
+    assert.deepEqual(await jsonAt(elsewhere, "abort", "-h", "worker", "-c", id), { aborted: true });
+    assert.equal((await jsonAt(elsewhere, "compact", "-h", "worker", "-c", id, "--wait")).outcome.status, "completed");
+    assert.equal((await jsonAt(elsewhere, "conversation", "list", "-h", "worker")).items[0].id, conversation.id);
+    assert.equal((await jsonAt(elsewhere, "harness", "start", "worker")).id, harness.id);
     assert.equal((await jsonAt(elsewhere, "harness", "list"))[0].id, harness.id);
     await rejectsAt(elsewhere, ["send", "No local harness", "-c", id], "harness_context_missing");
     await rejectsAt(childDirectory, ["conversation", "list"], "harness_context_missing");
-    await rejectsAt(elsewhere, ["harness", "start", "-H", elsewhere], "harness_not_found");
+    for (const action of ["start", "stop", "destroy"])
+      for (const flag of ["-h", "-H", "--harness"])
+        await rejectsAt(elsewhere, ["harness", action, flag, "worker"], "invalid_argument");
+    assert.equal((await client.harnesses.list())[0].actual, "running");
+    assert.equal((await jsonAt(elsewhere, "harness", "start", harness.id)).id, harness.id);
     assert.equal((await client.harnesses.list()).length, 1);
     const other = await jsonAt(elsewhere, "harness", "start", "--name", "other");
-    assert.equal((await jsonAt(elsewhere, "send", "Explicit overrides local", "-H", "worker", "-c", id, "--wait")).settlement.status, "done");
-    const nonblocking = await runAt(elsewhere, "send", "Watch the explicit target", "-H", "worker", "-c", id, "--request-id", "watch-explicit-target");
-    assert.match(nonblocking.stdout, new RegExp(`accepted\\. Use pid watch -H worker -c ${id} to see live activity\\.`));
+    assert.equal((await jsonAt(elsewhere, "send", "Explicit overrides local", "-h", "worker", "-c", id, "--wait")).settlement.status, "done");
+    const nonblocking = await runAt(elsewhere, "send", "Watch the explicit target", "-h", "worker", "-c", id, "--request-id", "watch-explicit-target");
+    assert.match(nonblocking.stdout, new RegExp(`accepted\\. Use pid watch -h worker -c ${id} to see live activity\\.`));
     assert.equal(nonblocking.stderr, "");
     await client.send(harness.id, conversation.id, "Watch the explicit target", { requestId: "watch-explicit-target", wait: true });
-    assert.equal((await jsonAt(elsewhere, "harness", "stop", "-H", "worker")).id, harness.id);
+    assert.equal((await jsonAt(elsewhere, "harness", "stop", harness.id)).id, harness.id);
     assert.equal((await client.harnesses.list()).find((item) => item.id === other.id).actual, "running");
-    await jsonAt(elsewhere, "harness", "start", "-H", "worker");
+    await jsonAt(elsewhere, "harness", "start", "worker");
 
     const second = await json("conversation", "create", "--fork", id);
     assert.equal(second.model, "faux/faux-1");
@@ -110,7 +114,7 @@ test("contextual CLI resolves local targets and explicit global targets without 
     assert.equal((await json("conversation", "list")).items.length, 2);
     await assert.rejects(run("send", "Ambiguous"), (error) => {
       assert.match(error.stderr, /multiple conversations/);
-      assert.match(error.stderr, /-H .* -c /);
+      assert.match(error.stderr, /-h .* -c /);
       assert.ok(!error.stderr.includes("\u001b"));
       return true;
     });
@@ -118,7 +122,7 @@ test("contextual CLI resolves local targets and explicit global targets without 
     // A contextual watch stays harness-wide, while -c filters from any directory.
     for (const [cwd, args] of [
       [project, ["watch", "--json"]],
-      [elsewhere, ["watch", "-H", "worker", "-c", String(second.id), "--json"]],
+      [elsewhere, ["watch", "-h", "worker", "-c", String(second.id), "--json"]],
     ]) {
       const child = spawn(process.execPath, [cli, ...args], { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
       const watcher = { child, stdout: "", stderr: "" };
@@ -144,7 +148,7 @@ test("contextual CLI resolves local targets and explicit global targets without 
     assert.equal(destroyed.actual, "absent");
     assert.equal(await readFile(join(project, "keep"), "utf8"), "project data");
     assert.equal((await client.harnesses.list())[0].id, other.id);
-    assert.equal((await json("harness", "destroy", "-H", "other")).id, other.id);
+    assert.equal((await json("harness", "destroy", "other")).id, other.id);
     assert.deepEqual(await client.harnesses.list(), []);
   } finally {
     for (const { child } of watchers) {

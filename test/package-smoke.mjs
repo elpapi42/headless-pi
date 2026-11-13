@@ -136,7 +136,9 @@ try {
     `
 import {connect, type Activity, type WatchOptions} from "@elpapi42/pid-sdk";
 const client=await connect();
-const options:WatchOptions={from:{after:"opaque-cursor"},follow:false};
+const options:WatchOptions={from:"opaque-cursor",follow:false};
+// @ts-expect-error Cursor positions use strings.
+const invalidOptions:WatchOptions={from:{after:"opaque-cursor"}};
 const stream=await client.watch("packed",options);
 for await(const activity of stream) {const cursor:string=activity.cursor;}
 const receipt=await client.send("packed",1,"test",{wait:true});
@@ -191,7 +193,7 @@ await client.close();
   assert.equal(listed.stderr, "");
   const conversations = await execute(
     pid,
-    ["conversation", "list", "packed", "--json"],
+    ["conversation", "list", "-h", "packed", "--json"],
     {
       env,
     },
@@ -200,7 +202,7 @@ await client.close();
     JSON.parse(conversations.stdout).items[0].id,
     sdkProof.conversationId,
   );
-  const history=await execute(pid,["watch","-H","packed","--from","start","--no-follow","--json"],{env});
+  const history=await execute(pid,["watch","-h","packed","--from","start","--no-follow","--json"],{env});
   assert.equal(history.stdout,"");assert.equal(history.stderr,"");
   await execute(pid, ["harness", "destroy", "packed"], { env });
   assert.deepEqual(

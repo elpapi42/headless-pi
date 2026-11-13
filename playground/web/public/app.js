@@ -43,7 +43,7 @@ function connectStream() {
   $("stream-status").textContent = "Connecting to live activity…";
   const harness = state.harness.id;
   const conversation = state.conversation.id;
-  const source = new EventSource("/api/activity?" + new URLSearchParams({ harness, conversation, ...(state.activityCursor?{after:state.activityCursor}:{from:"start"}), ...(following?{}:{follow:"false"}) }));
+  const source = new EventSource("/api/activity?" + new URLSearchParams({ harness, conversation, from:state.activityCursor??"start", ...(following?{}:{follow:"false"}) }));
   state.source = source;
   source.addEventListener("ready", () => {
     if (state.source !== source) return;

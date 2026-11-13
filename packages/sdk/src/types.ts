@@ -123,7 +123,8 @@ export type ActivityData =
 export type Activity = ActivityData & { cursor: string };
 export type WatchOptions = {
   conversationId?: number;
-  from?: "now" | "start" | { after: string };
+  /** "now" (default), "start", or an opaque cursor to resume strictly after its activity. */
+  from?: string;
   follow?: boolean;
 };
 export interface ActivitySubscription extends AsyncIterable<Activity> {

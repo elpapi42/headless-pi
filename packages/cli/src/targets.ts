@@ -44,7 +44,8 @@ export async function resolveHarness(
   const candidates = (matches.length ? matches : registered).map(
     ({ id, name, cwd }: HarnessInfo) => ({ id, ...(name ? { name } : {}), cwd }),
   );
-  const example = `pid ${usage} -H ${candidates[0] ? shellArgument(candidates[0].id) : "<id|name>"}`;
+  const selector = usage.startsWith("harness ") ? "" : "-h ";
+  const example = `pid ${usage} ${selector}${candidates[0] ? shellArgument(candidates[0].id) : "<id|name>"}`;
   const choices = candidates.length
     ? ` Available harnesses: ${candidates.map((item) => `${item.id}${item.name ? ` (${item.name})` : ""}`).join(", ")}.`
     : "";
@@ -74,8 +75,8 @@ export async function resolveConversation(
   } while (candidates.length < 2 && cursor);
   if (candidates.length === 1 && !cursor) return candidates[0]!;
   const example = candidates.length
-    ? `pid ${usage} -H ${shellArgument(harness)} -c ${candidates[0]}`
-    : `pid conversation create -H ${shellArgument(harness)} --model <provider/model>`;
+    ? `pid ${usage} -h ${shellArgument(harness)} -c ${candidates[0]}`
+    : `pid conversation create -h ${shellArgument(harness)} --model <provider/model>`;
   throw new PidError(
     candidates.length ? "conversation_ambiguous" : "conversation_context_missing",
     candidates.length

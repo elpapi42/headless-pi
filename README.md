@@ -53,7 +53,11 @@ pid watch
 pid send 'Inspect this project' --wait
 ```
 
-Commands infer a harness from the exact canonical current directory. Commands that need one conversation select it only when the harness has exactly one. Use `-H, --harness` and `-c, --conversation` to supply targets from any directory, for example `pid send 'Continue' -H worker -c 2`. Existing explicit positional forms still work. Missing or ambiguous context returns an error with a command example. Sending never creates conversations or starts stopped harnesses. `watch` remains harness-wide unless filtered. Harness listing, daemon commands, and authentication stay global.
+Commands infer a harness from the exact canonical current directory. Commands that need one conversation select it only when the harness has exactly one. Harness start, stop, and destroy use optional positional targets, for example `pid harness stop worker`.
+
+Other harness-scoped commands accept only `-h, --harness` for explicit harness selection and `-c, --conversation` when applicable, for example `pid send 'Continue' -h worker -c 2`. Help uses `--help` or `pid help`.
+
+Missing or ambiguous context returns an error with a command example. Sending never creates conversations or starts stopped harnesses. `watch` remains harness-wide unless filtered. Harness listing, daemon commands, and authentication stay global.
 
 The CLI uses Commander for commands and help, and Inquirer for terminal prompts. Commands show readable tables and messages by default. Use `pid <command> --help` or `pid help <command>` for examples. Human output remains the default when redirected.
 
@@ -96,7 +100,7 @@ export default {
 
 There are no built-in agent tools, system prompts, skills, or `AGENTS.md` loading. Supply these through extensions. Extensions share the daemon process. A blocking or fatal extension can affect every harness. Restart the daemon after editing extension code because Node caches imported modules.
 
-Watch emits complete committed `thinking`, `assistant_message`, `user_message`, `image`, `tool_call`, `tool_result`, and `error` objects. Each activity includes an opaque cursor. The default watches new activity. `pid watch --from start` replays retained history and follows new activity. `--after <cursor>` resumes after a processed activity. `--no-follow` reads a finite snapshot, including stopped harnesses. `--json` emits JSONL. Readers pull bounded pages. Transport loss ends the stream explicitly; clients can resume with their last cursor. There is no token feed.
+Watch emits complete committed `thinking`, `assistant_message`, `user_message`, `image`, `tool_call`, `tool_result`, and `error` objects. Each activity includes an opaque cursor. The default watches new activity. `pid watch --from start` replays retained history and follows new activity. `--from <cursor>` resumes after a processed activity. `--no-follow` reads a finite snapshot, including stopped harnesses. `--json` emits JSONL. Readers pull bounded pages. Transport loss ends the stream explicitly; clients can resume with their last cursor. There is no token feed.
 
 Durable SQLite holds transcript content. LMDB indexes native entry references and retains nested-tool/error activity that native execution can discard. Capture works without watchers. A transactional outbox protects supplemental capture across process crashes. History survives stop/start and daemon restart until harness destruction. Existing transcripts can be replayed after upgrade; old transient extras cannot be recovered. See the [SDK activity contract](packages/sdk/README.md#activity) for cursor, fork, and recovery details.
 

@@ -553,16 +553,7 @@ export class Server {
             ? undefined
             : idField(a.conversationId);
         const from = a.from === undefined ? "now" : a.from;
-        if (
-          from !== "now" &&
-          from !== "start" &&
-          (!from ||
-            typeof from !== "object" ||
-            Array.isArray(from) ||
-            Object.keys(from).length !== 1 ||
-            !("after" in from) ||
-            typeof from.after !== "string")
-        )
+        if (typeof from !== "string")
           throw new PidError(
             "invalid_request",
             "Invalid activity start position",
@@ -580,13 +571,10 @@ export class Server {
               ? ZERO
               : from === "now"
                 ? boundary(high)
-                : this.store.history.decode(
-                    harness,
-                    conversationId,
-                    (from as { after: string }).after,
-                  );
+                : this.store.history.decode(harness, conversationId, from);
           if (
-            typeof from === "object" &&
+            from !== "now" &&
+            from !== "start" &&
             !visible(this.store.history.item(harness, after)!, rules)
           )
             throw new PidError(

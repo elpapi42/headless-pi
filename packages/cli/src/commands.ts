@@ -43,12 +43,12 @@ function model(value: string): string {
 function harnessTarget(command: Command): Command {
   return command.addOption(
     new Option(
-      "-H, --harness <id|name>",
+      "-h, --harness <id|name>",
       "Explicit harness (default: current directory)",
-    )
-      .argParser((value: string, previous?: string) =>
+    ).argParser(
+      (value: string, previous?: string) =>
         explicitTarget(previous, value, "harness")!,
-      ),
+    ),
   );
 }
 function conversationTarget(
@@ -56,26 +56,11 @@ function conversationTarget(
   description = "Explicit conversation (default: the only conversation)",
 ): Command {
   return harnessTarget(command).addOption(
-    new Option("-c, --conversation <id>", description)
-      .argParser((value: string, previous?: number) =>
+    new Option("-c, --conversation <id>", description).argParser(
+      (value: string, previous?: number) =>
         explicitTarget(previous, positive(value), "conversation")!,
-      ),
-  );
-}
-function legacyTargets(args: string[], options: TargetOptions): TargetOptions {
-  if (args.length !== 0 && args.length !== 2)
-    throw new PidError(
-      "invalid_argument",
-      "Use -H <harness> and -c <conversation>, or provide both legacy positional targets.",
-    );
-  return {
-    harness: explicitTarget(args[0], options.harness, "harness"),
-    conversation: explicitTarget(
-      args[1] === undefined ? undefined : positive(args[1]),
-      options.conversation,
-      "conversation",
     ),
-  };
+  );
 }
 function commandPath(command: Command): string {
   return command.parent
@@ -149,6 +134,7 @@ export async function run(
       "Output JSON instead of human-readable text (watch uses JSONL)",
     )
     .option("-v, --version", "Show the installed version")
+    .helpOption("--help", "Show help for this command")
     .helpCommand(false)
     .exitOverride()
     .showSuggestionAfterError(true)
@@ -164,7 +150,7 @@ export async function run(
     .addHelpText("after", () =>
       json()
         ? ""
-        : "\nExamples:\n  pid daemon start\n  pid harness start --name worker\n  pid send 'Inspect this project'\n  pid send 'Continue' -H worker -c 2\n  pid auth login openai\n  pid harness list --json\n\nOmitted targets use the current directory and, when needed, its only conversation.\nRun pid <command> --help for details. Output is human-readable unless --json is set.",
+        : "\nExamples:\n  pid daemon start\n  pid harness start --name worker\n  pid send 'Inspect this project'\n  pid send 'Continue' -h worker -c 2\n  pid auth login openai\n  pid harness list --json\n\nOmitted targets use the current directory and, when needed, its only conversation.\nRun pid <command> --help for details. Output is human-readable unless --json is set.",
     );
   const examples = (command: Command, text: string) =>
     command.addHelpText("after", () => (json() ? "" : "\nExamples:\n" + text));
@@ -223,30 +209,16 @@ export async function run(
 
   const harness = group("harness", "Start, list, stop, or destroy harnesses");
   examples(
-    harnessTarget(harness.command("start"))
+    harness
+      .command("start")
       .description(
         "Start the current directory, a supplied directory, or an existing harness.",
       )
       .argument("[ref]", "Working directory, six-character harness ID, or name")
       .option("--name <name>", "Unique name for a new harness")
-      .action(async (
-        ref: string | undefined,
-        options: TargetOptions & { name?: string },
-      ) => {
-        const selected = explicitTarget(ref, options.harness, "harness");
+      .action(async (ref: string | undefined, options: { name?: string }) => {
         const api = await connected();
-        // A harness flag addresses an existing harness, never a directory to register.
-        if (options.harness !== undefined) {
-          const known = (await api.harnesses.list()).some(
-            (item) => item.id === selected || item.name === selected,
-          );
-          if (!known)
-            throw new PidError(
-              "harness_not_found",
-              `Harness ${selected} does not exist`,
-            );
-        }
-        const target = await resolveHarness(api, selected, "harness start", true);
+        const target = await resolveHarness(api, ref, "harness start", true);
         const item = await api.harnesses.start(target, { name: options.name });
         await report(item, output.harnessResult("start", item));
       }),
@@ -264,17 +236,20 @@ export async function run(
   );
   for (const action of ["stop", "destroy"] as const) {
     examples(
-      harnessTarget(harness.command(action))
+      harness
+        .command(action)
         .description(
           action === "stop"
             ? "Stop a harness and preserve its execution data."
             : "Delete a harness's managed execution data. Keep its project directory and shared credentials.",
         )
-        .argument("[harness]", "Harness ID or name (default: current directory)")
-        .action(async (ref: string | undefined, options: TargetOptions) => {
-          const explicit = explicitTarget(ref, options.harness, "harness");
+        .argument(
+          "[harness]",
+          "Harness ID or name (default: current directory)",
+        )
+        .action(async (ref: string | undefined) => {
           const api = await connected();
-          const target = await resolveHarness(api, explicit, `harness ${action}`);
+          const target = await resolveHarness(api, ref, `harness ${action}`);
           const item = await api.harnesses[action](target);
           await report(item, output.harnessResult(action, item));
         }),
@@ -291,7 +266,6 @@ export async function run(
       .description(
         "Create a conversation with a model, or fork an existing conversation and inherit its model.",
       )
-      .argument("[harness]", "Harness ID or name (default: current directory)")
       .option(
         "--model <provider/model>",
         "Model for a new conversation, or an override for a fork",
@@ -309,8 +283,11 @@ export async function run(
       )
       .action(
         async (
-          ref: string | undefined,
-          options: TargetOptions & { model?: string; fork?: number; at?: number },
+          options: TargetOptions & {
+            model?: string;
+            fork?: number;
+            at?: number;
+          },
         ) => {
           if (options.at !== undefined && options.fork === undefined)
             throw new PidError("invalid_argument", "--at requires --fork");
@@ -323,49 +300,50 @@ export async function run(
             options.fork === undefined
               ? { model: options.model! }
               : { fork: options.fork, at: options.at, model: options.model };
-          const explicit = explicitTarget(ref, options.harness, "harness");
           const api = await connected();
           const target = await resolveHarness(
             api,
-            explicit,
+            options.harness,
             "conversation create --model <provider/model>",
           );
           const item = await api.conversations.create(target, creation);
           await report(
             item,
-            `Conversation ${item.id} created on harness ${output.plain(target)}.\nModel: ${output.plain(item.model ?? "not configured")}${item.parent ? `\nForked from conversation ${item.parent.conversationId} at entry ${item.parent.at}.` : ""}\nSend a message: pid send 'Your message' -H ${output.plain(output.shellArgument(target))} -c ${item.id}`,
+            `Conversation ${item.id} created on harness ${output.plain(target)}.\nModel: ${output.plain(item.model ?? "not configured")}${item.parent ? `\nForked from conversation ${item.parent.conversationId} at entry ${item.parent.at}.` : ""}\nSend a message: pid send 'Your message' -h ${output.plain(output.shellArgument(target))} -c ${item.id}`,
           );
         },
       ),
-    "  pid conversation create --model openai/gpt-6-luna\n  pid conversation create worker --model openai/gpt-6-luna\n  pid conversation create --fork 2\n  pid conversation create worker --fork 2 --at 8",
+    "  pid conversation create --model openai/gpt-6-luna\n  pid conversation create -h worker --model openai/gpt-6-luna\n  pid conversation create --fork 2\n  pid conversation create -h worker --fork 2 --at 8",
   );
   examples(
     harnessTarget(conversation.command("list"))
       .description(
         "List conversation metadata, including stopped harnesses. Activity is not replayed.",
       )
-      .argument("[harness]", "Harness ID or name (default: current directory)")
       .option("--limit <n>", "Page size, from 1 to 500", pageSize, 50)
       .option(
         "--cursor <token>",
         "Opaque next-page cursor from a previous result",
       )
       .action(
-        async (
-          ref: string | undefined,
-          options: TargetOptions & { limit: number; cursor?: string },
-        ) => {
-          const explicit = explicitTarget(ref, options.harness, "harness");
+        async (options: TargetOptions & { limit: number; cursor?: string }) => {
           const api = await connected();
-          const target = await resolveHarness(api, explicit, "conversation list");
+          const target = await resolveHarness(
+            api,
+            options.harness,
+            "conversation list",
+          );
           const page = await api.conversations.list(target, {
             limit: options.limit,
             cursor: options.cursor,
           });
-          await report(page, `Harness ${output.plain(target)}\n${output.conversations(page, target)}`);
+          await report(
+            page,
+            `Harness ${output.plain(target)}\n${output.conversations(page, target)}`,
+          );
         },
       ),
-    "  pid conversation list\n  pid conversation list worker --limit 10 --json",
+    "  pid conversation list\n  pid conversation list -h worker --limit 10 --json",
   );
 
   examples(
@@ -374,10 +352,7 @@ export async function run(
         "Submit a message. By default it starts an idle conversation or queues a follow-up while busy.",
       )
       .usage("<message> [options]")
-      .argument(
-        "<message-or-target...>",
-        "Quoted message, or legacy <harness> <conversation> <message>",
-      )
+      .argument("<message>", "Message to send; quote text containing spaces")
       .addOption(
         new Option(
           "--when-busy <mode>",
@@ -402,39 +377,31 @@ export async function run(
         "--wait",
         "Wait for settlement; use watch to read the agent's activity",
       )
-      .action(
-        async (
-          args: string[],
-          options: SendOptions & TargetOptions,
-        ) => {
-          if (args.length !== 1 && args.length !== 3)
-            throw new PidError(
-              "invalid_argument",
-              "Quote the message as one argument. Use pid send <message> [-H <harness>] [-c <conversation>], or pid send <harness> <conversation> <message>.",
-            );
-          const targets = legacyTargets(
-            args.length === 3 ? args.slice(0, 2) : [],
-            options,
-          );
-          const message = args[args.length - 1]!;
-          const api = await connected();
-          const ref = await resolveHarness(api, targets.harness, "send 'Your message'");
-          const id = await resolveConversation(
-            api,
-            ref,
-            targets.conversation,
-            "send 'Your message'",
-          );
-          const receipt = await api.send(ref, id, message, {
-            whenBusy: options.whenBusy,
-            whenIdle: options.whenIdle,
-            requestId: options.requestId,
-            wait: options.wait,
-          });
-          await report(receipt, `Harness ${output.plain(ref)}, conversation ${id}\n${output.sent(receipt, ref, id)}`);
-        },
-      ),
-    "  pid send 'Inspect the project'\n  pid send 'Continue' -c 2 --wait\n  pid send 'Continue' -H worker -c 2\n  pid send worker 2 'Reconsider' --when-busy steer --when-idle reject",
+      .action(async (message: string, options: SendOptions & TargetOptions) => {
+        const api = await connected();
+        const ref = await resolveHarness(
+          api,
+          options.harness,
+          "send 'Your message'",
+        );
+        const id = await resolveConversation(
+          api,
+          ref,
+          options.conversation,
+          "send 'Your message'",
+        );
+        const receipt = await api.send(ref, id, message, {
+          whenBusy: options.whenBusy,
+          whenIdle: options.whenIdle,
+          requestId: options.requestId,
+          wait: options.wait,
+        });
+        await report(
+          receipt,
+          `Harness ${output.plain(ref)}, conversation ${id}\n${output.sent(receipt, ref, id)}`,
+        );
+      }),
+    "  pid send 'Inspect the project'\n  pid send 'Continue' -c 2 --wait\n  pid send 'Continue' -h worker -c 2\n  pid send 'Reconsider' -h worker -c 2 --when-busy steer --when-idle reject",
   );
   examples(
     conversationTarget(
@@ -444,20 +411,10 @@ export async function run(
       .description(
         "Watch committed activity, optionally with history. Ctrl+C closes only this listener.",
       )
-      .argument("[harness]", "Harness ID or name (default: current directory)")
-      .addOption(
-        new Option(
-          "--from <position>",
-          "Start from now or the full retained history",
-        )
-          .choices(["now", "start"])
-          .conflicts("after"),
-      )
-      .addOption(
-        new Option(
-          "--after <cursor>",
-          "Resume after an activity cursor",
-        ).conflicts("from"),
+      .option(
+        "--from <now|start|cursor>",
+        "Start position; a cursor resumes strictly after its activity",
+        "now",
       )
       .option(
         "--no-follow",
@@ -465,19 +422,16 @@ export async function run(
       )
       .action(
         async (
-          ref: string | undefined,
           options: TargetOptions & {
-            from?: "now" | "start";
-            after?: string;
+            from: string;
             follow: boolean;
           },
         ) => {
-          const explicit = explicitTarget(ref, options.harness, "harness");
           const api = await connected();
-          const target = await resolveHarness(api, explicit, "watch");
+          const target = await resolveHarness(api, options.harness, "watch");
           const subscription = await api.watch(target, {
             conversationId: options.conversation,
-            from: options.after !== undefined ? { after: options.after } : options.from,
+            from: options.from,
             follow: options.follow,
           });
           const unsubscribe = () => {
@@ -487,7 +441,7 @@ export async function run(
           try {
             if (!json())
               await output.line(
-                `Watching harness ${output.plain(target)}${options.conversation ? `, conversation ${options.conversation}` : ", all conversations"}. ${options.from === "start" ? "Retained history." : options.after ? "Resuming after cursor." : "New activity only."} ${options.follow ? "Press Ctrl+C to stop watching." : "Snapshot only."}`,
+                `Watching harness ${output.plain(target)}${options.conversation ? `, conversation ${options.conversation}` : ", all conversations"}. ${options.from === "start" ? "Retained history." : options.from === "now" ? "New activity only." : "Resuming after cursor."} ${options.follow ? "Press Ctrl+C to stop watching." : "Snapshot only."}`,
                 process.stderr,
               );
             for await (const item of subscription)
@@ -500,35 +454,37 @@ export async function run(
           }
         },
       ),
-    "  pid watch\n  pid watch -c 2\n  pid watch -H worker -c 2\n  pid watch worker --json\n  pid watch --from start --no-follow --json\n  pid watch --after <cursor>",
+    "  pid watch\n  pid watch -c 2\n  pid watch -h worker -c 2\n  pid watch -h worker --json\n  pid watch --from start --no-follow --json\n  pid watch --from <cursor>",
   );
   examples(
     conversationTarget(program.command("compact"))
       .description("Compact native conversation context.")
       .usage("[options]")
-      .argument(
-        "[targets...]",
-        "Legacy <harness> <conversation>; omit to use context",
-      )
       .option("--instructions <text>", "Instructions for the summary")
       .option("--wait", "Wait for the compaction task and summary placement")
       .action(
         async (
-          args: string[],
           options: TargetOptions & { instructions?: string; wait?: boolean },
         ) => {
-          const targets = legacyTargets(args, options);
           const api = await connected();
-          const ref = await resolveHarness(api, targets.harness, "compact");
-          const id = await resolveConversation(api, ref, targets.conversation, "compact");
+          const ref = await resolveHarness(api, options.harness, "compact");
+          const id = await resolveConversation(
+            api,
+            ref,
+            options.conversation,
+            "compact",
+          );
           const receipt = await api.compact(ref, id, {
             instructions: options.instructions,
             wait: options.wait,
           });
-          await report(receipt, `Harness ${output.plain(ref)}, conversation ${id}\n${output.compacted(receipt)}`);
+          await report(
+            receipt,
+            `Harness ${output.plain(ref)}, conversation ${id}\n${output.compacted(receipt)}`,
+          );
         },
       ),
-    "  pid compact --wait\n  pid compact -H worker -c 2 --instructions 'Keep the key decisions' --wait\n  pid compact worker 2 --wait",
+    "  pid compact --wait\n  pid compact -h worker -c 2 --instructions 'Keep the key decisions' --wait\n  pid compact -h worker -c 2 --wait",
   );
   examples(
     conversationTarget(program.command("abort"))
@@ -536,28 +492,25 @@ export async function run(
         "Abort conversation work and wait for the native abort to complete.",
       )
       .usage("[options]")
-      .argument(
-        "[targets...]",
-        "Legacy <harness> <conversation>; omit to use context",
-      )
       .option("--background", "Include background tasks")
-      .action(
-        async (
-          args: string[],
-          options: TargetOptions & { background?: boolean },
-        ) => {
-          const targets = legacyTargets(args, options);
-          const api = await connected();
-          const ref = await resolveHarness(api, targets.harness, "abort");
-          const id = await resolveConversation(api, ref, targets.conversation, "abort");
-          const receipt = await api.abort(ref, id, { background: options.background });
-          await report(
-            receipt,
-            `Aborted conversation ${id} on harness ${output.plain(ref)}${options.background ? ", including background tasks" : ""}.`,
-          );
-        },
-      ),
-    "  pid abort\n  pid abort -H worker -c 2 --background\n  pid abort worker 2",
+      .action(async (options: TargetOptions & { background?: boolean }) => {
+        const api = await connected();
+        const ref = await resolveHarness(api, options.harness, "abort");
+        const id = await resolveConversation(
+          api,
+          ref,
+          options.conversation,
+          "abort",
+        );
+        const receipt = await api.abort(ref, id, {
+          background: options.background,
+        });
+        await report(
+          receipt,
+          `Aborted conversation ${id} on harness ${output.plain(ref)}${options.background ? ", including background tasks" : ""}.`,
+        );
+      }),
+    "  pid abort\n  pid abort -h worker -c 2 --background\n  pid abort -h worker -c 2",
   );
   const auth = group("auth", "Authenticate a model provider");
   examples(

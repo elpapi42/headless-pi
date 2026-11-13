@@ -78,12 +78,13 @@ test(
           await run(
             "conversation",
             "create",
+            "-h",
             "worker",
             "--model",
             "faux/faux-1",
           )
         ).stdout,
-        /Send a message: pid send 'Your message' -H worker -c/,
+        /Send a message: pid send 'Your message' -h worker -c/,
       );
       const conversation = (await client.conversations.list("worker")).items[0];
       const watching = [];
@@ -93,6 +94,7 @@ test(
           [
             cli,
             "watch",
+            "-h",
             "worker",
             "--conversation",
             String(conversation.id),
@@ -117,9 +119,11 @@ test(
       );
       const receipt = await run(
         "send",
-        "worker",
-        String(conversation.id),
         "Hello",
+        "-h",
+        "worker",
+        "-c",
+        String(conversation.id),
         "--wait",
       );
       assert.match(receipt.stdout, /Submission .*completed/);
@@ -167,6 +171,7 @@ test(
           await run(
             "conversation",
             "create",
+            "-h",
             "worker",
             "--fork",
             String(conversation.id),
@@ -175,17 +180,17 @@ test(
         /Forked from conversation/,
       );
       const page = JSON.parse(
-        (await run("conversation", "list", "worker", "--limit", "1", "--json"))
+        (await run("conversation", "list", "-h", "worker", "--limit", "1", "--json"))
           .stdout,
       );
       assert.equal(page.items.length, 1);
       assert.ok(page.next);
       assert.match(
-        (await run("conversation", "list", "worker", "--limit", "1")).stdout,
-        /More: pid conversation list worker --cursor/,
+        (await run("conversation", "list", "-h", "worker", "--limit", "1")).stdout,
+        /More: pid conversation list -h worker --cursor/,
       );
       assert.match(
-        (await run("compact", "worker", String(conversation.id), "--wait"))
+        (await run("compact", "-h", "worker", "-c", String(conversation.id), "--wait"))
           .stdout,
         /Compaction task .*completed/,
       );
@@ -193,7 +198,9 @@ test(
         (
           await run(
             "compact",
+            "-h",
             "worker",
+            "-c",
             String(conversation.id),
             "--wait",
             "--json",
@@ -202,13 +209,13 @@ test(
       );
       assert.equal(compact.outcome.status, "completed");
       assert.match(
-        (await run("abort", "worker", String(conversation.id), "--background"))
+        (await run("abort", "-h", "worker", "-c", String(conversation.id), "--background"))
           .stdout,
         /including background tasks/,
       );
       assert.deepEqual(
         JSON.parse(
-          (await run("abort", "worker", String(conversation.id), "--json"))
+          (await run("abort", "-h", "worker", "-c", String(conversation.id), "--json"))
             .stdout,
         ),
         { aborted: true },
@@ -218,7 +225,7 @@ test(
         /is stopped/,
       );
       assert.match(
-        (await run("conversation", "list", "worker")).stdout,
+        (await run("conversation", "list", "-h", "worker")).stdout,
         /faux\/faux-1/,
       );
       assert.equal(

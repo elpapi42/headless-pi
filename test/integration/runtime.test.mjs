@@ -132,7 +132,7 @@ test(
       assert.equal(listed.stderr, "");
       const listedConversations = await execute(
         process.execPath,
-        [cli, "--json", "conversation", "list", "worker", "--limit", "1"],
+        [cli, "--json", "conversation", "list", "-h", "worker", "--limit", "1"],
         { env: process.env },
       );
       assert.equal(JSON.parse(listedConversations.stdout).items.length, 1);
@@ -167,7 +167,7 @@ test(
       await a.harnesses.start(harness.id);
       watcher = spawn(
         process.execPath,
-        [cli, "--json", "watch", harness.id, "--conversation", String(fork.id)],
+        [cli, "--json", "watch", "-h", harness.id, "--conversation", String(fork.id)],
         { env: process.env, stdio: ["ignore", "pipe", "pipe"] },
       );
       let jsonl = "";

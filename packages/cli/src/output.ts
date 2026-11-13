@@ -90,7 +90,7 @@ export function conversations(page: ConversationPage, ref: string): string {
   return (
     body +
     (page.next
-      ? `\nMore: pid conversation list ${plain(shellArgument(ref))} --cursor ${plain(shellArgument(page.next))}`
+      ? `\nMore: pid conversation list -h ${plain(shellArgument(ref))} --cursor ${plain(shellArgument(page.next))}`
       : "")
   );
 }
@@ -101,7 +101,7 @@ export function sent(
 ): string {
   const identity = `Submission ${receipt.submissionId} (request ${plain(receipt.requestId)})`;
   if (!receipt.settlement)
-    return `${identity} accepted. Use pid watch -H ${plain(shellArgument(harness))} -c ${conversation} to see live activity.`;
+    return `${identity} accepted. Use pid watch -h ${plain(shellArgument(harness))} -c ${conversation} to see live activity.`;
   return receipt.settlement.status === "done"
     ? `${identity} completed.`
     : `${identity} ended without an answer: ${plain(receipt.settlement.reason)}.`;

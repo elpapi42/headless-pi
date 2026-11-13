@@ -95,11 +95,11 @@ test("web adapter manages real SDK resources, acknowledges live streams, and enf
     const historical=(await finite.text()).trim().split("\n\n").map(frame=>({event:frame.split("\n")[0].slice(7),data:JSON.parse(frame.split("\n")[1].slice(6))}));
     assert.equal(historical[0].event,"ready");assert.equal(historical.at(-1).event,"complete");
     assert.deepEqual(historical.filter(e=>e.event==="activity").map(e=>e.data),activities);
-    const resumed=await get(`/api/activity?harness=${harness.id}&conversation=${conversation.id}&after=${activities.at(-2).cursor}&follow=false`);
+    const resumed=await get(`/api/activity?harness=${harness.id}&conversation=${conversation.id}&from=${activities.at(-2).cursor}&follow=false`);
     assert.match(await resumed.text(),/Web answer/);
     assert.equal((await get(`/api/activity?harness=${harness.id}&conversation=${conversation.id}&from=start&after=x`)).status,400);
     assert.equal((await get(`/api/activity?harness=${harness.id}&conversation=${conversation.id}&follow=invalid`)).status,400);
-    assert.equal((await get(`/api/activity?harness=${harness.id}&conversation=${conversation.id}&after=`)).status,409);
+    assert.equal((await get(`/api/activity?harness=${harness.id}&conversation=${conversation.id}&after=`)).status,400);
     const beforeRetry = faux.state.callCount;
     assert.equal((await post("send", {harness:harness.id,conversation:conversation.id,message:"Hello",requestId:"web-request"})).value.submissionId, receipt.value.submissionId);
     assert.equal(faux.state.callCount, beforeRetry);

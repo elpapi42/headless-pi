@@ -107,7 +107,7 @@ test(
         thinking.entryId,
       );
       assert.deepEqual(
-        await all(client, harness.id, { from: { after: thinking.cursor } }),
+        await all(client, harness.id, { from: thinking.cursor }),
         replay.slice(replay.indexOf(thinking) + 1),
       );
       assert.deepEqual(await all(client, harness.id, { from: "now" }), []);
@@ -121,15 +121,17 @@ test(
       });
       await assert.rejects(
         client.watch(harness.id, {
-          from: { after: filtered[0].cursor },
+          from: filtered[0].cursor,
           follow: false,
         }),
         (e) => e.code === "invalid_cursor",
       );
       await assert.rejects(
-        client.watch(harness.id, { from: { after: "invalid" }, follow: false }),
+        client.watch(harness.id, { from: "invalid", follow: false }),
         (e) => e.code === "invalid_cursor",
       );
+      for (const from of [null,1,{after:replay[0].cursor},["start"],{}])
+        await assert.rejects(client.watch(harness.id,{from,follow:false}),error=>error.code==="invalid_request");
       const snapshot = await client.watch(harness.id, {
         from: "start",
         follow: false,
@@ -207,7 +209,7 @@ test(
         [
           cli,
           "watch",
-          "-H",
+          "-h",
           harness.id,
           "--from",
           "start",
@@ -226,9 +228,9 @@ test(
         [
           cli,
           "watch",
-          "-H",
+          "-h",
           harness.id,
-          "--after",
+          "--from",
           stopped.at(-2).cursor,
           "--no-follow",
           "--json",
@@ -245,7 +247,7 @@ test(
           [
             cli,
             "watch",
-            "-H",
+            "-h",
             harness.id,
             "--from",
             "start",

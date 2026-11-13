@@ -23,29 +23,33 @@ pid watch
 pid send 'Inspect this project' --wait
 ```
 
-Send is non-blocking by default. `--wait` reports native submission settlement. Watch shows agent replies, thinking, tool calls, results, and image descriptions. It does not stream tokens. Use `--from start` for retained history or `--after <cursor>` to resume. Add `--no-follow` for a finite snapshot, including stopped harnesses. Ctrl+C closes only the watch listener and leaves accepted work running.
+Send is non-blocking by default. `--wait` reports native submission settlement. Watch shows agent replies, thinking, tool calls, results, and image descriptions. It does not stream tokens. Use `--from start` for retained history or `--from <cursor>` to resume. Add `--no-follow` for a finite snapshot, including stopped harnesses. Ctrl+C closes only the watch listener and leaves accepted work running.
 
 ## Commands and help
 
 ```text
 pid daemon start [--state-dir <path>]
-pid harness start [path|id|name] [--name <name>] [-H <harness>]
+pid harness start [path|id|name] [--name <name>]
 pid harness list
-pid harness stop [harness] [-H <harness>]
-pid harness destroy [harness] [-H <harness>]
-pid conversation create [harness] [-H <harness>] --model <provider/model>
-pid conversation create [harness] [-H <harness>] --fork <conversation> [--at <entry>] [--model <provider/model>]
-pid conversation list [harness] [-H <harness>] [--limit <n>] [--cursor <token>]
-pid send <message> [-H <harness>] [-c <conversation>] [--when-busy <follow-up|steer|reject>] [--when-idle <run|reject>] [--request-id <id>] [--wait]
-pid watch [harness] [-H <harness>] [-c <conversation>] [--from now|start | --after <cursor>] [--no-follow]
-pid compact [-H <harness>] [-c <conversation>] [--instructions <text>] [--wait]
-pid abort [-H <harness>] [-c <conversation>] [--background]
+pid harness stop [harness]
+pid harness destroy [harness]
+pid conversation create [-h <harness>] --model <provider/model>
+pid conversation create [-h <harness>] --fork <conversation> [--at <entry>] [--model <provider/model>]
+pid conversation list [-h <harness>] [--limit <n>] [--cursor <token>]
+pid send <message> [-h <harness>] [-c <conversation>] [--when-busy <follow-up|steer|reject>] [--when-idle <run|reject>] [--request-id <id>] [--wait]
+pid watch [-h <harness>] [-c <conversation>] [--from <now|start|cursor>] [--no-follow]
+pid compact [-h <harness>] [-c <conversation>] [--instructions <text>] [--wait]
+pid abort [-h <harness>] [-c <conversation>] [--background]
 pid auth login <provider>
 ```
 
-`-H` is short for `--harness`. `-c` is short for `--conversation`. Complete positional forms remain supported: `pid send worker 2 'Continue'`, `pid compact worker 2`, and `pid abort worker 2`. Conflicting positional and flag targets, or conflicting repeated target flags, fail before connecting. Quote a message containing spaces as one argument. Two-position partial send forms are not accepted; use target flags instead.
+`harness start`, `stop`, and `destroy` accept optional positional targets. Other harness-scoped commands accept only `-h, --harness <id|name>` for explicit harness selection. `-c, --conversation <id>` selects one conversation where applicable. Quote a message containing spaces as one argument.
 
-Omitted harnesses resolve from an exact canonical match of the current directory, including stopped harnesses. Parent directories are not searched. `harness start` with no target starts the current directory. Its `-H` flag selects an existing harness. Explicit targets work from any directory and take priority over context. The CLI saves no current or last-used target.
+Old positional harness forms and uppercase `-H` are rejected. Conflicting repeated target flags fail before connecting. Help uses `--help` or `pid help`; `-h` selects a harness.
+
+Omitted harnesses resolve from an exact canonical match of the current directory, including stopped harnesses. Parent directories are not searched. `harness start` with no target starts the current directory.
+
+`harness start`, `stop`, and `destroy` accept only a positional target, with no `-h` or `--harness` option. Start accepts a path, ID, or name; stop and destroy accept an ID or name. Explicit targets work from any directory and take priority over context. The CLI saves no current or last-used target.
 
 For `send`, `compact`, and `abort`, an omitted conversation selects the harness's only stored conversation. Zero or multiple conversations require an explicit action. `watch` infers only its harness and watches all conversations unless `-c` is supplied. `conversation create` and `list` do not require a conversation target. No operation other than `harness start` starts a harness, and no operation other than `conversation create` creates a conversation.
 
@@ -67,10 +71,10 @@ Human output is the default, even when redirected. Existing scripts must add `--
 
 ```sh
 pid harness list --json
-pid --json conversation list worker
-pid watch worker --json
-pid watch -H worker -c 2 --from start --no-follow --json
-pid watch -H worker -c 2 --after <cursor> --json
+pid --json conversation list -h worker
+pid watch -h worker --json
+pid watch -h worker -c 2 --from start --no-follow --json
+pid watch -h worker -c 2 --from <cursor> --json
 pid --help --json
 pid --version --json
 ```

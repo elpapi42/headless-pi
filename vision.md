@@ -156,9 +156,15 @@ The CLI is human-first. Commander defines commands, validates arguments, and gen
 
 Every command accepts the optional global "--json" flag, before or after its command path. Human output is the default, including when redirected. "--json" selects structured machine output and disables terminal UI, colors, and progress decoration. "pid --help", "pid <command> --help", "pid help <command>", and "pid --version" are human-readable by default and also accept "--json".
 
-Harness-scoped commands share CLI target resolution through the public SDK. Explicit targets work from any directory and take priority over context. Applicable commands accept "-H, --harness <id|name>" and single-conversation operations accept "-c, --conversation <id>". "watch" accepts the conversation flag as a filter. Existing complete positional forms remain valid. Conflicting target inputs fail before connecting. No SDK API, daemon protocol, or LMDB schema change is required.
+Harness-scoped commands share CLI target resolution through the public SDK. Explicit targets work from any directory and take priority over context. "harness start", "harness stop", and "harness destroy" accept only optional positional harness targets. Other harness-scoped commands accept only "-h, --harness <id|name>" for explicit harness selection.
 
-An omitted harness matches the canonical current directory exactly against registered harness directories, including stopped harnesses. Do not search parent directories or save a current or last-used target. "harness start" with no target starts the current directory, while its harness flag selects an existing harness. For "send", "compact", and "abort", an omitted conversation selects only when the resolved harness has exactly one stored conversation. Read at most two conversation records, following pagination as needed. Do not choose the latest or active conversation, create a conversation implicitly, or start a stopped harness implicitly.
+Single-conversation operations accept "-c, --conversation <id>". "watch" uses the conversation flag as a filter. Old positional harness forms and "-H" are rejected. Conflicting repeated target flags fail before connecting. Help uses "--help" or "pid help". Target parsing remains in the CLI; the SDK requires an explicit harness reference.
+
+An omitted harness matches the canonical current directory exactly against registered harness directories, including stopped harnesses. Do not search parent directories or save a current or last-used target.
+
+"harness start" with no target starts the current directory. Its positional target accepts a path, ID, or name. "harness stop" and "harness destroy" accept a positional ID or name, or infer the harness from the current directory when omitted. None of these three commands accepts "-h" or "--harness".
+
+For "send", "compact", and "abort", an omitted conversation selects only when the resolved harness has exactly one stored conversation. Read at most two conversation records, following pagination as needed. Do not choose the latest or active conversation, create a conversation implicitly, or start a stopped harness implicitly.
 
 Missing or ambiguous context returns an actionable error with candidate IDs/names and an explicit command example. Machine codes are "harness_context_missing", "harness_ambiguous", "conversation_context_missing", and "conversation_ambiguous". Details include the relevant directory or harness, candidates, and example. Conversation candidates are limited to two IDs, with "more: true" when another page exists. Human receipts identify resolved targets. "watch" remains harness-wide unless filtered. Harness listing, daemon commands, and authentication stay global.
 
@@ -172,20 +178,20 @@ It resolves and saves the state location, installs or updates the OS service, en
 
 Harnesses
 
-pid harness start [path|id|name] [--name <name>] [-H <harness>]
+pid harness start [path|id|name] [--name <name>]
 pid harness list
-pid harness stop [harness] [-H <harness>]
-pid harness destroy [harness] [-H <harness>]
+pid harness stop [harness]
+pid harness destroy [harness]
 
 "start" is idempotent. Harnesses have no model setting or model default. "stop" preserves execution data. "destroy" reconciles to absence before unregistering the harness. A harness reference accepts its ID or name.
 
 Conversations
 
-pid conversation create [harness] [-H <harness>] --model <provider/model>
-pid conversation create [harness] [-H <harness>] --fork <conversation> [--model <provider/model>]
-pid conversation create [harness] [-H <harness>] --fork <conversation> --at <entry> [--model <provider/model>]
+pid conversation create [-h <harness>] --model <provider/model>
+pid conversation create [-h <harness>] --fork <conversation> [--model <provider/model>]
+pid conversation create [-h <harness>] --fork <conversation> --at <entry> [--model <provider/model>]
 
-pid conversation list [harness] [-H <harness>] [--limit <n>] [--cursor <token>]
+pid conversation list [-h <harness>] [--limit <n>] [--cursor <token>]
 
 Models are configured per conversation. A new conversation receives its model through the SDK creation options or CLI "--model" flag. Pi Durable persists that model in its native per-conversation agent configuration in the harness's SQLite database. LMDB contains no model or conversation records.
 
@@ -214,9 +220,9 @@ Pi Durable 1.5.2 implementation constraint: "Harness.open({ readOnly: true })" p
 
 Sending instructions
 
-pid send <message> [-H <harness>] [-c <conversation>]
+pid send <message> [-h <harness>] [-c <conversation>]
 
-pid send <message> [-H <harness>] [-c <conversation>] \
+pid send <message> [-h <harness>] [-c <conversation>] \
   [--when-busy <follow-up|steer|reject>] \
   [--when-idle <run|reject>] \
   [--request-id <id>] \
@@ -232,7 +238,7 @@ Without "--wait", return the durable submission ID. With it, wait for settlement
 
 Activity streaming
 
-pid watch [harness] [-H <harness>] [-c <conversation>] [--from now|start | --after <cursor>] [--no-follow]
+pid watch [-h <harness>] [-c <conversation>] [--from <now|start|cursor>] [--no-follow]
 
 Stream normalized committed agent activity from all conversations in the harness, including conversations created by extensions. The optional flag filters one conversation. The SDK exposes the same stream as an async iterable. The CLI renders readable, labeled activity by default. With "--json", it writes exactly one unchanged JSON activity object per stdout line. Human rendering removes terminal control sequences and describes images without printing their base64 data. The activity contract is the same in both modes.
 
@@ -264,21 +270,21 @@ The storage adapter creates a private session-scoped Durable outbox document in 
 
 LMDB adds four named databases: "activity" keyed by harness, native commit sequence, record ID, and activity offset; "activityConversations" keyed by harness, conversation, and the same position; "activityMeta" containing each harness's cursor epoch and indexed commit frontier; and "activityEntries" containing native entry scan checkpoints. A primary value is either a small entry reference or supplemental activity. No new activity ID or sequence counter is allocated.
 
-The SDK accepts "from: now" (default), "from: start", or "from: { after: cursor }". "follow" defaults to true. Replay precedes live delivery without a gap. "follow: false" reads a finite snapshot fixed at subscription attachment and also works for stopped harnesses without loading extensions or executing tasks. Closing a listener does not stop accepted work. History remains through stop/start and daemon restart, and is deleted with its harness. Existing transcripts can be backfilled; previously transient supplemental activity is unavailable.
+The SDK accepts one string: "from: now" (default), "from: start", or "from: cursor". The CLI maps "--from <now|start|cursor>" directly to that string. The generated opaque cursor format cannot equal either reserved word. "follow" defaults to true. Replay precedes live delivery without a gap. "follow: false" reads a finite snapshot fixed at subscription attachment and also works for stopped harnesses without loading extensions or executing tasks. Closing a listener does not stop accepted work. History remains through stop/start and daemon restart, and is deleted with its harness. Existing transcripts can be backfilled; previously transient supplemental activity is unavailable.
 
 Each opaque cursor encodes a format version, harness history epoch, harness/filter scope, and the native commit/record/offset position. Resume is strictly after that activity, including within a multi-part entry. A foreign, malformed, deleted, or invisible position returns "invalid_cursor". Cursors survive restart and support client-managed deduplication; they do not promise exactly-once processing. All entry-derived activities carry "entryId". Nested activity has no fabricated entry ID; "callId" links each result to its call.
 
 Harness-wide history includes each source entry once. A filtered fork includes the ancestor transcript through each native fork cutoff, with the selected conversation ID, followed by its own activity. Supplemental operational activity belongs only to its original conversation. Compaction preserves historical replay. Entries and extras are ordered by commit sequence, record ID, and activity offset.
 
-The private version-2 protocol uses acknowledged subscriptions, bounded page requests, and coalesced readiness notifications. Readers pull at most 32 activities per page, normally within 1 MiB, allowing one larger activity within the 32 MiB transport limit. Slow readers retain a position instead of an unbounded memory queue. A disconnected stream ends explicitly; callers reconnect with their last processed cursor. CLI JSON output stays JSONL. The web client loads history on selection and resumes after its last rendered cursor. The SDK, daemon, CLI, and web process must be upgraded together.
+The private version-3 protocol uses acknowledged subscriptions, bounded page requests, and coalesced readiness notifications. Readers pull at most 32 activities per page, normally within 1 MiB, allowing one larger activity within the 32 MiB transport limit. Slow readers retain a position instead of an unbounded memory queue. A disconnected stream ends explicitly; callers reconnect with their last processed cursor. CLI JSON output stays JSONL. The web client loads history on selection and resumes after its last rendered cursor. The SDK, daemon, CLI, and web process must be upgraded together.
 
 Execution controls
 
-pid compact [-H <harness>] [-c <conversation>] \
+pid compact [-h <harness>] [-c <conversation>] \
   [--instructions <text>] [--wait]
 
-pid abort [-H <harness>] [-c <conversation>]
-pid abort [-H <harness>] [-c <conversation>] --background
+pid abort [-h <harness>] [-c <conversation>]
+pid abort [-h <harness>] [-c <conversation>] --background
 
 Map to Pi Durable's native compaction and abort operations.
 

@@ -144,3 +144,7 @@ pid daemon stop
 Stopped conversation listing uses `Harness.open({ readOnly: true })` and does not resume native tasks. Pi Durable 1.5.2 still writes SQLite migration bookkeeping when opening storage. That operation therefore needs filesystem write access to the database.
 
 The test suite checks real systemd crash restart and durable submission recovery. A physical host reboot has not been tested. The persistent unit and lingering setup cover the boot configuration path.
+
+## Optional MCP extension
+
+The [standalone MCP extension](extensions/mcp/README.md) adds HTTP and stdio MCP tools exclusively through codemode. It has its own file configuration, combined add/authentication script, and dependencies. Install it manually in a workspace's `.pid/extensions/mcp` folder. Apply configuration changes with `pid daemon restart`.

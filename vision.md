@@ -459,6 +459,16 @@ Multiple clients must be able to interact with the same harness without competin
 
 End goal: Turn Pi Durable into an always-on, local, multi-client agent runtime with a minimal CLI/SDK control plane, reusable by independent applications without embedding or managing the harness themselves.
 
+Optional MCP extension
+
+The repository supplies a standalone native extension in "extensions/mcp", copied and installed manually into "<cwd>/.pid/extensions/mcp". It depends on the official "@earendil-works/pi-mcp" client independently of the PID SDK and CLI. PID has no MCP-specific API or extension lifecycle contract.
+
+The extension named "mcp" reads only "<cwd>/.pid/mcp.json" with an "mcpServers" object. Every configured server loads at daemon startup, and tools register before Durable recovery. Conversation selection enables or disables the whole extension. All MCP tools use "callers: [tools]" and "replay: unsafe". They are called through codemode and uncertain external calls are not automatically repeated.
+
+Its own "manage.mjs" script supports add, list, login, and remove. Add receives an HTTP endpoint or a stdio command, connects, discovers tools, and completes OAuth when required before saving configuration. Login reauthorizes an existing HTTP server. Secret header input is hidden. OAuth credentials and script-supplied secret headers live outside the workspace in private, endpoint-bound files under the user's data directory. Refresh updates use cross-process locking. The script does not install MCP server packages.
+
+Configuration remains editable without the script. HTTP URLs and stdio programs are supported; raw sockets require an adapter. Changes take effect through "pid daemon restart", without hot reload or per-server extension selection. Failed discovery fails the affected harness startup. The extension owns its connections and signal cleanup. Connections remain loaded until daemon shutdown, including after a harness stops. Provider authorization is not revoked by removing local configuration.
+
 11. Project Structure and Package Boundaries
 
 Use one npm-workspaces repository with two independently publishable packages:

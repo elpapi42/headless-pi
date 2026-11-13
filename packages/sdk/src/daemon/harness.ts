@@ -105,6 +105,8 @@ export class Runtime {
       ).href;
       hooks = registerHooks({
         resolve(specifier, parent, next) {
+          // Node's next() mutates its context. Retain the extension's location for a failed runtime lookup.
+          const localParent = { ...parent };
           if (
             specifier.startsWith("@earendil-works/") &&
             parent.parentURL?.startsWith(project)
@@ -119,7 +121,7 @@ export class Runtime {
                 throw error;
             }
           }
-          return next(specifier, parent);
+          return next(specifier, localParent);
         },
       });
       try {

@@ -11,6 +11,7 @@
     "test": "npm run build && node --test --test-concurrency=4 packages/sdk/test/*.test.mjs packages/cli/test/*.test.mjs test/integration/*.test.mjs playground/web/*.test.mjs",
     "check": "npm run build",
     "test:packages": "npm run build && node test/package-smoke.mjs",
+    "test:mcp": "npm run build -w @elpapi42/pid-sdk && npm --prefix extensions/mcp test",
     "web": "npm run build -w @elpapi42/pid-sdk && node playground/web/server.mjs",
     "web:demo": "npm run build -w @elpapi42/pid-sdk && node playground/web/demo.mjs"
   },

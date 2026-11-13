@@ -104,6 +104,18 @@ test("broken extension symlinks fail with their local path", async (t) => {
   });
 });
 
+test("native packages absent from the SDK resolve from the extension's own dependencies", async (t) => {
+  const { cwd, write } = await project(t);
+  const dependency = join(cwd, "node_modules", "@earendil-works", "local-extension-fixture");
+  await mkdir(dependency, { recursive: true });
+  await writeFile(join(dependency, "package.json"), JSON.stringify({ type: "module", exports: "./index.mjs" }));
+  await writeFile(join(dependency, "index.mjs"), `export const localExtension = {name:'local-dependency'};`);
+  await write("local.mjs", `import {localExtension} from '@earendil-works/local-extension-fixture'; export default localExtension;`);
+  const runtime = await Runtime.open(join(cwd, "session.sqlite"), { cwd, desired: "running" }, createModels());
+  try { assert.equal(runtime.registry.snapshot().extension("local-dependency").name, "local-dependency"); }
+  finally { await runtime.close(); }
+});
+
 test("invalid manifests and entry points fail with the affected path instead of index fallback", async (t) => {
   const cases = [
     ["invalid JSON", "{", "package.json"],

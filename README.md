@@ -2,7 +2,7 @@
 
 PID hosts persistent Pi Durable harnesses in one local daemon. Independent clients use the TypeScript SDK through ZeroMQ IPC. The `pid` CLI uses the same public SDK.
 
-Each harness has a six-character ID, a working directory, native SQLite storage, and multiple conversations. LMDB stores only desired harness configuration. The daemon restores running harnesses after a restart and leaves stopped harnesses stopped.
+Each harness has a six-character ID, a working directory, native SQLite storage, and multiple conversations. LMDB stores desired harness configuration, activity indexes, and supplemental activity payloads. The daemon restores running harnesses after a restart and leaves stopped harnesses stopped.
 
 ## Requirements
 
@@ -96,13 +96,15 @@ export default {
 
 There are no built-in agent tools, system prompts, skills, or `AGENTS.md` loading. Supply these through extensions. Extensions share the daemon process. A blocking or fatal extension can affect every harness. Restart the daemon after editing extension code because Node caches imported modules.
 
-The live feed emits complete committed `thinking`, `assistant_message`, `user_message`, `image`, `tool_call`, `tool_result`, and `error` objects. PID keeps bounded memory buffers and never stores its activity feed. A disconnected or slow subscription ends explicitly. There is no token feed, replay, or automatic reconnection across a gap. Native Durable transcript and task storage still grows with use.
+Watch emits complete committed `thinking`, `assistant_message`, `user_message`, `image`, `tool_call`, `tool_result`, and `error` objects. Each activity includes an opaque cursor. The default watches new activity. `pid watch --from start` replays retained history and follows new activity. `--after <cursor>` resumes after a processed activity. `--no-follow` reads a finite snapshot, including stopped harnesses. `--json` emits JSONL. Readers pull bounded pages. Transport loss ends the stream explicitly; clients can resume with their last cursor. There is no token feed.
+
+Durable SQLite holds transcript content. LMDB indexes native entry references and retains nested-tool/error activity that native execution can discard. Capture works without watchers. A transactional outbox protects supplemental capture across process crashes. History survives stop/start and daemon restart until harness destruction. Existing transcripts can be replayed after upgrade; old transient extras cannot be recovered. See the [SDK activity contract](packages/sdk/README.md#activity) for cursor, fork, and recovery details.
 
 ## Storage and service operations
 
 The default state directory is `~/.pid`. Only `startDaemon({ stateDir })` or `pid daemon start --state-dir PATH` selects another location. The saved unit preserves that location. Clients find one fixed endpoint at `$XDG_RUNTIME_DIR/pid/daemon.sock`, with a private per-user temporary directory fallback.
 
-LMDB has root `schemaVersion: 1` and one named `harnesses` database. Each key maps to `{ cwd, name?, desired }`, where desired is `running`, `stopped`, or `absent`. Observed state and errors stay in memory. Native storage lives at `harnesses/<id>/session.sqlite`. Credentials live in private files under `auth/`.
+LMDB has root `schemaVersion: 1` and a named `harnesses` database. Activity uses four separate named databases: `activity`, `activityConversations`, `activityMeta`, and `activityEntries`. Each harness registry key maps to `{ cwd, name?, desired }`, where desired is `running`, `stopped`, or `absent`. Observed state and errors stay in memory. Native storage lives at `harnesses/<id>/session.sqlite`. Credentials live in private files under `auth/`.
 
 `harness stop` preserves data. `harness destroy` deletes only PID-managed execution data and removes the registry record after cleanup succeeds. It preserves the project directory and shared credentials. Failed cleanup retains absent intent for retry.
 

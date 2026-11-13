@@ -23,7 +23,7 @@ pid watch
 pid send 'Inspect this project' --wait
 ```
 
-Send is non-blocking by default. `--wait` reports native submission settlement. Watch shows agent replies, thinking, tool calls, results, and image descriptions. It does not stream tokens or replay history. Ctrl+C closes only the watch listener and leaves accepted work running.
+Send is non-blocking by default. `--wait` reports native submission settlement. Watch shows agent replies, thinking, tool calls, results, and image descriptions. It does not stream tokens. Use `--from start` for retained history or `--after <cursor>` to resume. Add `--no-follow` for a finite snapshot, including stopped harnesses. Ctrl+C closes only the watch listener and leaves accepted work running.
 
 ## Commands and help
 
@@ -37,7 +37,7 @@ pid conversation create [harness] [-H <harness>] --model <provider/model>
 pid conversation create [harness] [-H <harness>] --fork <conversation> [--at <entry>] [--model <provider/model>]
 pid conversation list [harness] [-H <harness>] [--limit <n>] [--cursor <token>]
 pid send <message> [-H <harness>] [-c <conversation>] [--when-busy <follow-up|steer|reject>] [--when-idle <run|reject>] [--request-id <id>] [--wait]
-pid watch [harness] [-H <harness>] [-c <conversation>]
+pid watch [harness] [-H <harness>] [-c <conversation>] [--from now|start | --after <cursor>] [--no-follow]
 pid compact [-H <harness>] [-c <conversation>] [--instructions <text>] [--wait]
 pid abort [-H <harness>] [-c <conversation>] [--background]
 pid auth login <provider>
@@ -69,6 +69,8 @@ Human output is the default, even when redirected. Existing scripts must add `--
 pid harness list --json
 pid --json conversation list worker
 pid watch worker --json
+pid watch -H worker -c 2 --from start --no-follow --json
+pid watch -H worker -c 2 --after <cursor> --json
 pid --help --json
 pid --version --json
 ```

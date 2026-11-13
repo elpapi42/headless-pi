@@ -6,7 +6,9 @@ import type { Database, RootDatabase } from "lmdb";
 import type { DesiredState, HarnessSpec } from "../types.js";
 import { PidError, textField } from "../protocol.js";
 import { absolutePath, inside, privateDirectory } from "../paths.js";
+import { ActivityStore } from "./activity-store.js";
 export class Store {
+  readonly history: ActivityStore;
   private readonly root: RootDatabase;
   private readonly records: Database<HarnessSpec, string>;
   private readonly names = new Map<string, string>();
@@ -15,13 +17,14 @@ export class Store {
     readonly stateDir: string,
     private readonly generateId: () => string,
   ) {
-    this.root = open({ path: stateDir, maxDbs: 1, encoding: "json" });
+    this.root = open({ path: stateDir, maxDbs: 5, encoding: "json" });
     const version = this.root.get("schemaVersion");
     if (version !== undefined && version !== 1) {
       void this.root.close();
       throw new PidError("schema_mismatch", "Unsupported PID registry schema");
     }
     this.root.putSync("schemaVersion", 1);
+    this.history = new ActivityStore(this.root);
     this.records = this.root.openDB<HarnessSpec, string>("harnesses", {
       encoding: "json",
     });

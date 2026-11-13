@@ -34,7 +34,7 @@ SDK-to-daemon communication uses ZeroMQ exclusively, with local "ipc://" endpoin
 
 Ordinary SDK commands use request-response and return one result or error. A command with "wait: true" waits for its native completion or settlement without blocking unrelated commands or clients. Requests and replies carry correlation IDs, allowing concurrent commands and subscriptions on one connection.
 
-"watch" subscribes and receives an acknowledgment before exposing its async iterable of live activities. Authentication may exchange interaction requests and answers before its final result. The SDK's daemon-start operation performs local service setup before the daemon can accept requests, then checks readiness through its endpoint.
+"watch" subscribes and receives an acknowledgment before exposing its async iterable of activities with optional replay. Authentication may exchange interaction requests and answers before its final result. The SDK's daemon-start operation performs local service setup before the daemon can accept requests, then checks readiness through its endpoint.
 
 The daemon is the sole writable owner of every hosted Pi Durable runtime. Each harness has its own storage and extension registry.
 
@@ -60,7 +60,7 @@ Default:
 │       └── session.sqlite
 └── auth/
 
-- LMDB: Desired harness configuration, owned exclusively by the daemon.
+- LMDB: Desired harness configuration, ordered activity references, supplemental activity payloads, and cursor metadata, owned exclusively by the daemon.
 - SQLite: Isolated Pi Durable storage for each harness.
 - IPC: The daemon's fixed endpoint lives in a private per-user runtime directory, separate from state storage.
 - Auth: Persistent pi-ai credentials, kept separate from registry metadata.
@@ -206,7 +206,7 @@ type ConversationPage = {
   next?: string;
 };
 
-Pagination reuses native conversation scanning. It lists metadata without loading or returning transcripts or replaying activities. No separate conversation index or activity database is added to LMDB.
+Pagination reuses native conversation scanning. It lists metadata without loading or returning transcripts or replaying activities. No separate conversation metadata index is added. Activity replay uses separate LMDB indexes.
 
 For a running harness, the daemon reads through its existing runtime. For a stopped harness, it uses non-executing native read-only access to the existing database, then closes that reader. Listing does not resume tasks or change the desired state. Reads are coordinated with lifecycle work, and a destroying harness rejects listing. A missing or unreadable database returns an explicit error instead of creating replacement storage.
 
@@ -232,15 +232,15 @@ Without "--wait", return the durable submission ID. With it, wait for settlement
 
 Activity streaming
 
-pid watch [harness] [-H <harness>] [-c <conversation>]
+pid watch [harness] [-H <harness>] [-c <conversation>] [--from now|start | --after <cursor>] [--no-follow]
 
-Stream normalized live agent activity from all conversations in the harness, including conversations created by extensions. The optional flag filters one conversation. The SDK exposes the same stream as an async iterable. The CLI renders readable, labeled activity by default. With "--json", it writes exactly one unchanged JSON activity object per stdout line. Human rendering removes terminal control sequences and describes images without printing their base64 data. The activity contract is the same in both modes.
+Stream normalized committed agent activity from all conversations in the harness, including conversations created by extensions. The optional flag filters one conversation. The SDK exposes the same stream as an async iterable. The CLI renders readable, labeled activity by default. With "--json", it writes exactly one unchanged JSON activity object per stdout line. Human rendering removes terminal control sequences and describes images without printing their base64 data. The activity contract is the same in both modes.
 
-Use native stored-commit observation for messages, thinking, images, tool intents, and tool results. Observe creations inside the runtime as well as SDK-created conversations. Native committed failure state supplies execution-error activities. Internal snapshots establish the adapter's baseline and are not sent to clients. Prompt documents, registry snapshots, daemon logs, and transport notifications are not agent activity. The MVP does not stream tokens or partial message updates.
+Capture at the native Storage commit boundary for messages, thinking, images, tool intents, and tool results. Observe creations inside the runtime as well as SDK-created conversations. Native committed failure state supplies execution-error activities. Internal snapshots establish the adapter's baseline and are not sent to clients. Prompt documents, registry snapshots, daemon logs, and transport notifications are not agent activity. The MVP does not stream tokens or partial message updates.
 
 Activity contract:
 
-Each activity is a flat JSON object with "type", "conversationId", and fields specific to its supported type:
+Each activity is a flat JSON object with "type", "conversationId", "cursor", and fields specific to its supported type:
 
 | Type | Type-specific fields |
 | --- | --- |
@@ -248,21 +248,29 @@ Each activity is a flat JSON object with "type", "conversationId", and fields sp
 | "assistant_message" | "entryId", "index", "text" |
 | "user_message" | "entryId", "index", "text" |
 | "image" | "index", "source" (user, assistant, or tool), "mimeType", "base64", and available "entryId" or "callId" |
-| "tool_call" | "callId", "name", "arguments", optional "parentCallId" |
-| "tool_result" | "callId", optional "text", optional "error: { code, message }", optional "truncated: true" |
+| "tool_call" | "callId", "name", "arguments", optional "parentCallId", "entryId", "index" |
+| "tool_result" | "callId", optional "text", optional "error: { code, message }", optional "truncated: true", "entryId" |
 | "error" | "code", "message", optional "taskId" |
 
-The harness comes from the subscription. There is no generic "data" envelope, generic "id", per-event version, content array, or status field. The transport protocol negotiates compatibility when the SDK connects. Conversation, entry, and task IDs retain their native numeric representation. Native entry IDs associate the thinking, text, and images from one message. The zero-based "index" identifies each part's position in its native content. Native string tool call IDs associate an invocation with its result, including images. Nested calls use "parentCallId".
+The harness comes from the subscription. Every activity has an opaque "cursor". There is no generic "data" envelope, generic "id", per-event version, content array, or status field. The transport protocol negotiates compatibility when the SDK connects. Conversation, entry, and task IDs retain their native numeric representation. Native entry IDs associate the thinking, text, and images from one message. The zero-based "index" identifies each part's position in its native content. Native string tool call IDs associate an invocation with its result, including images. Nested calls use "parentCallId".
 
 Emit each complete text, thinking, or image part once after its native entry is committed, in native content order. A message with readable thinking, text, and an image produces three activities. A user message is emitted when it becomes a committed transcript entry; queued admission still returns its submission ID through "send". Native tool intent and result commits produce distinct "tool_call" and "tool_result" activities. A tool call records a request to invoke a tool and does not imply execution has started. "tool_result" closes the call, with an error if it failed, was aborted, or was interrupted. Native retained output may be truncated, which is marked explicitly. Tool-result text parts are combined into "text". Images are emitted separately with "callId" before the closing "tool_result" activity. Nested tool activity comes from native committed task state when no transcript entry exists.
 
 Thinking contains only readable reasoning text exposed by the provider. If no readable text is available, no thinking activity is emitted. Provider signatures, encrypted reasoning payloads, and redacted text are not exported or decoded. An assistant-message activity describes a committed model response part and does not mean the whole agent run is complete. Standalone generation or compaction failures emit "error" activities so clients can observe failed work without a generic lifecycle/status protocol.
 
-Activities are transient notifications, not updates to stored activity items. PID never writes activity objects or activity history to LMDB, SQLite, or a journal file. It keeps bounded subscriber buffers and bounded processing state in memory and releases delivered activity. Slow or interrupted subscribers cannot cause unbounded activity retention.
+Activities persist until harness destruction. Durable SQLite remains the transcript source. LMDB stores ordered native entry references rather than duplicated transcript payloads. Supplemental nested tool calls, nested results, images, and standalone errors retain full normalized payloads in LMDB because native execution documents can be retired. Capture runs even with no watcher.
 
-The feed starts at subscription, has ordered delivery per subscription, and has no conversation replay, history replay, or durable cursor. A disconnected or overflowing subscription ends with a structured error instead of silently dropping activity or reconnecting across an unknown gap. A new subscription observes new live activity. Activity delivery has no durable transaction or exactly-once guarantee, and activity can be lost on interruption.
+The storage adapter creates a private session-scoped Durable outbox document in the same SQLite transaction as each source batch containing supplemental activity. After LMDB indexing succeeds, it retires the outbox payload. Durable retains small lifecycle metadata for retired documents. Recovery drains pending outboxes and backfills missing immutable entries before serving history or resuming tasks. No new native SQL tables or migrations are required. This covers process crashes, not a promise against every power-loss or storage-corruption scenario. Back up the complete state directory while the daemon is stopped.
 
-Pi Durable still persists its native transcript, task checkpoints, and configured live-progress documents for execution recovery and forks. Those native databases can grow with conversation history. Keeping PID activity transient prevents a second growing activity history; it does not remove native persistence or add a native-history retention policy.
+LMDB adds four named databases: "activity" keyed by harness, native commit sequence, record ID, and activity offset; "activityConversations" keyed by harness, conversation, and the same position; "activityMeta" containing each harness's cursor epoch and indexed commit frontier; and "activityEntries" containing native entry scan checkpoints. A primary value is either a small entry reference or supplemental activity. No new activity ID or sequence counter is allocated.
+
+The SDK accepts "from: now" (default), "from: start", or "from: { after: cursor }". "follow" defaults to true. Replay precedes live delivery without a gap. "follow: false" reads a finite snapshot fixed at subscription attachment and also works for stopped harnesses without loading extensions or executing tasks. Closing a listener does not stop accepted work. History remains through stop/start and daemon restart, and is deleted with its harness. Existing transcripts can be backfilled; previously transient supplemental activity is unavailable.
+
+Each opaque cursor encodes a format version, harness history epoch, harness/filter scope, and the native commit/record/offset position. Resume is strictly after that activity, including within a multi-part entry. A foreign, malformed, deleted, or invisible position returns "invalid_cursor". Cursors survive restart and support client-managed deduplication; they do not promise exactly-once processing. All entry-derived activities carry "entryId". Nested activity has no fabricated entry ID; "callId" links each result to its call.
+
+Harness-wide history includes each source entry once. A filtered fork includes the ancestor transcript through each native fork cutoff, with the selected conversation ID, followed by its own activity. Supplemental operational activity belongs only to its original conversation. Compaction preserves historical replay. Entries and extras are ordered by commit sequence, record ID, and activity offset.
+
+The private version-2 protocol uses acknowledged subscriptions, bounded page requests, and coalesced readiness notifications. Readers pull at most 32 activities per page, normally within 1 MiB, allowing one larger activity within the 32 MiB transport limit. Slow readers retain a position instead of an unbounded memory queue. A disconnected stream ends explicitly; callers reconnect with their last processed cursor. CLI JSON output stays JSONL. The web client loads history on selection and resumes after its last rendered cursor. The SDK, daemon, CLI, and web process must be upgraded together.
 
 Execution controls
 
@@ -325,7 +333,7 @@ The SDK and CLI are independently distributed packages, configured locally as "@
 | "conversations.create(ref, options)" | A model for a new conversation, or "fork" with optional "at" and model override. |
 | "conversations.list(ref, options?)" | Optional "limit" and "cursor"; returns "items" and optional "next". |
 | "send(ref, conversationId, message, options?)" | Optional "requestId", "whenBusy", "whenIdle", and "wait", matching CLI delivery semantics. |
-| "watch(ref, options?)" | Optional "conversationId" filter. Resolves after subscription acknowledgment to an "AsyncIterable<Activity>" with "close()". |
+| "watch(ref, options?)" | Optional "conversationId", "from", and "follow". Resolves after subscription acknowledgment to an "AsyncIterable<Activity>" with "close()". |
 | "compact(ref, conversationId, options?)" | Optional "instructions" and "wait". |
 | "abort(ref, conversationId, options?)" | Optional "background" includes background tasks in the abort. |
 | "auth.login(provider, interaction)" | Interaction callbacks handle authorization URLs and input requests before the final result. |
@@ -387,7 +395,6 @@ Gateways communicate exclusively through the SDK. They do not embed Pi Durable o
 - Managed cloud infrastructure, remote client transports, or multi-machine orchestration. Running PID on one cloud VM through local IPC is supported.
 - Full exposure of every native Pi Durable API.
 - Dedicated transcript-history browsing commands.
-- Separate durable activity event journal.
 - Multiple daemon instances per OS user, automatic state-directory migration, and infrastructure-style manifests or planning.
 - Standalone executables bundling Node.js and native dependencies. The MVP distributes compiled npm packages and requires Node.js.
 
@@ -405,7 +412,7 @@ A user must be able to:
 8. Compact or abort execution.
 9. Recover the harness and unfinished work after crashes.
 10. Stop or destroy a harness without automatic resurrection.
-11. Read human CLI output by default, or parse results with "--json" and live activity as flat JSONL with "watch --json", without snapshots or activity replay.
+11. Read human CLI output by default, or parse results with "--json" and live activity as flat JSONL with "watch --json", with optional retained history and cursor resume.
 12. Address an existing harness by its six-character ID or name from an independent SDK client.
 
 Multiple clients must be able to interact with the same harness without competing runtime ownership.
@@ -518,5 +525,5 @@ References: [npm executable packages](https://docs.npmjs.com/cli/v11/configuring
 1. Prove the native Pi Durable adapter with a deterministic test provider and a real-provider smoke test. Verify per-conversation models, forks, authentication, committed activity extraction, and recovery. Pin the tested dependency versions because Pi Durable's API is experimental.
 2. Build the daemon reconciler and SDK around one complete start/create/send/watch flow. Verify exclusive ownership and acknowledged subscriptions before submitting work.
 3. Complete the SDK operations and the human-first Commander/Inquirer CLI with optional JSON/JSONL output, then add OS service installation and boot integration through SDK bootstrap. Build and package the SDK and CLI independently using the agreed workspace layout.
-4. Validate human and machine output, terminal prompts and cancellation, command-specific help, two independent clients sharing a harness, six-character ID collision handling, request-ID deduplication after uncertain delivery, daemon crashes, reboot recovery, stopped-harness metadata listing, bounded activity buffers without PID activity persistence, and interrupted stop/destroy cleanup. Confirm that stopped or destroying harnesses do not resume automatically and that user working directories survive destruction.
+4. Validate human and machine output, terminal prompts and cancellation, command-specific help, two independent clients sharing a harness, six-character ID collision handling, request-ID deduplication after uncertain delivery, daemon crashes, reboot recovery, stopped-harness metadata listing, bounded history pages, cursor resume, crash-safe supplemental capture, and stopped-harness replay, and interrupted stop/destroy cleanup. Confirm that stopped or destroying harnesses do not resume automatically and that user working directories survive destruction.
 5. Install the packed SDK without the CLI and verify connection, bootstrap, and runtime operations. Separately install the packed CLI and verify that it operates through its published SDK dependency. Validate unit-file generation, idempotent bootstrap, absolute runtime paths, setup failures, restart configuration, and boot readiness.

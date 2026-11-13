@@ -204,3 +204,34 @@ test("dialog action errors remain visible inside the open dialog", async () => {
   assert.equal(message.hidden, false);
   assert.equal(ui.nodes.get("conversation-dialog").open, true);
 });
+
+test("selection requests history, reconnect resumes the last rendered cursor, and duplicate cursors do not render twice",async()=>{
+  const ui=await app();
+  const first=ui.streams.at(-1);
+  assert.equal(new URLSearchParams(first.url.split("?")[1]).get("from"),"start");
+  first.ready();
+  const activity={type:"assistant_message",conversationId:2,text:"Historical answer",entryId:10,index:0,cursor:"cursor-1"};
+  first.listeners.get("activity")({data:JSON.stringify(activity)});
+  first.onerror();
+  ui.nodes.get("reconnect").onclick();
+  const resumed=ui.streams.at(-1);
+  const params=new URLSearchParams(resumed.url.split("?")[1]);
+  assert.equal(params.get("after"),"cursor-1");assert.equal(params.has("from"),false);
+  resumed.listeners.get("activity")({data:JSON.stringify(activity)});
+  assert.equal(ui.nodes.get("feed").children.length,1);
+  resumed.listeners.get("activity")({data:JSON.stringify({...activity,cursor:"cursor-2",text:"New answer"})});
+  assert.equal(ui.nodes.get("feed").children.length,2);
+  ui.evaluate("selectConversation(3)");
+  assert.equal(new URLSearchParams(ui.streams.at(-1).url.split("?")[1]).get("from"),"start");
+});
+
+test("stopped harness selection loads a finite snapshot without enabling send",async()=>{
+  const ui=await app();
+  ui.evaluate('state.harness.actual="stopped"; connectStream()');
+  const stream=ui.streams.at(-1);
+  const params=new URLSearchParams(stream.url.split("?")[1]);
+  assert.equal(params.get("follow"),"false");
+  stream.ready();assert.equal(ui.nodes.get("message").disabled,true);
+  stream.listeners.get("complete")({});
+  assert.equal(stream.closed,true);assert.match(ui.nodes.get("stream-status").textContent,/Retained history loaded/);
+});

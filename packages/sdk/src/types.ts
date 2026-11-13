@@ -76,7 +76,7 @@ export type DaemonInfo = {
     error: ErrorInfo;
   }[];
 };
-export type Activity =
+export type ActivityData =
   | {
       type: "thinking" | "assistant_message" | "user_message";
       conversationId: number;
@@ -101,6 +101,8 @@ export type Activity =
       name: string;
       arguments: Record<string, unknown>;
       parentCallId?: string;
+      entryId?: number;
+      index?: number;
     }
   | {
       type: "tool_result";
@@ -109,6 +111,7 @@ export type Activity =
       text?: string;
       error?: ErrorInfo;
       truncated?: true;
+      entryId?: number;
     }
   | {
       type: "error";
@@ -117,6 +120,12 @@ export type Activity =
       message: string;
       taskId?: number;
     };
+export type Activity = ActivityData & { cursor: string };
+export type WatchOptions = {
+  conversationId?: number;
+  from?: "now" | "start" | { after: string };
+  follow?: boolean;
+};
 export interface ActivitySubscription extends AsyncIterable<Activity> {
   close(): Promise<void>;
 }
@@ -194,12 +203,7 @@ export interface Client {
     message: string,
     options?: SendOptions,
   ): Promise<SendReceipt>;
-  watch(
-    ref: HarnessRef,
-    options?: {
-      conversationId?: number;
-    },
-  ): Promise<ActivitySubscription>;
+  watch(ref: HarnessRef, options?: WatchOptions): Promise<ActivitySubscription>;
   compact(
     ref: HarnessRef,
     conversationId: number,

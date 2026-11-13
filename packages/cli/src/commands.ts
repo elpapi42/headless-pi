@@ -442,39 +442,65 @@ export async function run(
       "Filter one conversation (default: all conversations)",
     )
       .description(
-        "Watch new committed activity. There is no token stream or history replay. Ctrl+C closes only this listener.",
+        "Watch committed activity, optionally with history. Ctrl+C closes only this listener.",
       )
       .argument("[harness]", "Harness ID or name (default: current directory)")
-      .action(async (ref: string | undefined, options: TargetOptions) => {
-        const explicit = explicitTarget(ref, options.harness, "harness");
-        const api = await connected();
-        const target = await resolveHarness(api, explicit, "watch");
-        const subscription = await api.watch(
-          target,
-          options.conversation === undefined
-            ? {}
-            : { conversationId: options.conversation },
-        );
-        const unsubscribe = () => {
-          void subscription.close().catch(() => {});
-        };
-        signal.addEventListener("abort", unsubscribe, { once: true });
-        try {
-          if (!json())
-            await output.line(
-              `Watching harness ${output.plain(target)}${options.conversation ? `, conversation ${options.conversation}` : ", all conversations"}. New activity only. Press Ctrl+C to stop watching.`,
-              process.stderr,
-            );
-          for await (const item of subscription)
-            await output.line(
-              json() ? JSON.stringify(item) : output.activity(item),
-            );
-        } finally {
-          signal.removeEventListener("abort", unsubscribe);
-          await subscription.close();
-        }
-      }),
-    "  pid watch\n  pid watch -c 2\n  pid watch -H worker -c 2\n  pid watch worker --json",
+      .addOption(
+        new Option(
+          "--from <position>",
+          "Start from now or the full retained history",
+        )
+          .choices(["now", "start"])
+          .conflicts("after"),
+      )
+      .addOption(
+        new Option(
+          "--after <cursor>",
+          "Resume after an activity cursor",
+        ).conflicts("from"),
+      )
+      .option(
+        "--no-follow",
+        "Read a finite snapshot without waiting for new activity",
+      )
+      .action(
+        async (
+          ref: string | undefined,
+          options: TargetOptions & {
+            from?: "now" | "start";
+            after?: string;
+            follow: boolean;
+          },
+        ) => {
+          const explicit = explicitTarget(ref, options.harness, "harness");
+          const api = await connected();
+          const target = await resolveHarness(api, explicit, "watch");
+          const subscription = await api.watch(target, {
+            conversationId: options.conversation,
+            from: options.after !== undefined ? { after: options.after } : options.from,
+            follow: options.follow,
+          });
+          const unsubscribe = () => {
+            void subscription.close().catch(() => {});
+          };
+          signal.addEventListener("abort", unsubscribe, { once: true });
+          try {
+            if (!json())
+              await output.line(
+                `Watching harness ${output.plain(target)}${options.conversation ? `, conversation ${options.conversation}` : ", all conversations"}. ${options.from === "start" ? "Retained history." : options.after ? "Resuming after cursor." : "New activity only."} ${options.follow ? "Press Ctrl+C to stop watching." : "Snapshot only."}`,
+                process.stderr,
+              );
+            for await (const item of subscription)
+              await output.line(
+                json() ? JSON.stringify(item) : output.activity(item),
+              );
+          } finally {
+            signal.removeEventListener("abort", unsubscribe);
+            await subscription.close();
+          }
+        },
+      ),
+    "  pid watch\n  pid watch -c 2\n  pid watch -H worker -c 2\n  pid watch worker --json\n  pid watch --from start --no-follow --json\n  pid watch --after <cursor>",
   );
   examples(
     conversationTarget(program.command("compact"))

@@ -1,7 +1,8 @@
 const $ = (id) => document.getElementById(id);
-const state = { harnesses: [], harness: null, conversations: [], conversation: null, cursor: null, source: null, ready: false, sending: false, fork: null, retry: null, selection: 0, harnessRequest: 0, conversationRequest: 0, conversationTarget: null, compactTarget: null, destroyTarget: null };
+const state = { harnesses: [], harness: null, conversations: [], conversation: null, cursor: null, source: null, activityCursor: null, ready: false, sending: false, fork: null, retry: null, selection: 0, harnessRequest: 0, conversationRequest: 0, conversationTarget: null, compactTarget: null, destroyTarget: null };
 const calls = new Map();
 const retained = [];
+const renderedCursors = new Set();
 let retainedBytes = 0;
 const element = (tag, className, text) => {
   const node = document.createElement(tag);
@@ -31,38 +32,50 @@ function updateControls() {
   $("send").disabled = !state.ready || state.sending || !$("message").value.trim();
   $("reconnect").hidden = !selected || !running || state.ready;
 }
-function clearFeed(message = "Listening for new activity.") {
-  calls.clear(); retained.length = 0; retainedBytes = 0;
+function clearFeed(message = "Loading retained activity.") {
+  calls.clear(); retained.length = 0; retainedBytes = 0; renderedCursors.clear(); state.activityCursor=null;
   $("feed").replaceChildren(element("p", "muted list-empty", message));
 }
 function connectStream() {
   disconnect();
   if (!state.harness || !state.conversation) return;
-  if (state.harness.actual !== "running") { $("stream-status").textContent = "Harness is stopped. Start it to listen and send."; return; }
+  const following=state.harness.actual === "running";
   $("stream-status").textContent = "Connecting to live activity…";
   const harness = state.harness.id;
   const conversation = state.conversation.id;
-  const source = new EventSource("/api/activity?" + new URLSearchParams({ harness, conversation }));
+  const source = new EventSource("/api/activity?" + new URLSearchParams({ harness, conversation, ...(state.activityCursor?{after:state.activityCursor}:{from:"start"}), ...(following?{}:{follow:"false"}) }));
   state.source = source;
   source.addEventListener("ready", () => {
     if (state.source !== source) return;
-    state.ready = true;
-    $("stream-status").textContent = "● Live activity connected";
+    state.ready = following;
+    $("stream-status").textContent = following?"● History and live activity connected":"Loading retained activity from stopped harness";
     updateControls();
   });
   source.addEventListener("activity", (event) => {
     if (state.source !== source) return;
-    try { const activity = JSON.parse(event.data); if (activity.conversationId === conversation) renderActivity(activity); }
+    try {
+      const activity = JSON.parse(event.data);
+      if (activity.conversationId === conversation && !renderedCursors.has(activity.cursor)) {
+        renderActivity(activity);
+        state.activityCursor=activity.cursor;
+        renderedCursors.add(activity.cursor);
+        if(renderedCursors.size>1024) renderedCursors.delete(renderedCursors.values().next().value);
+      }
+    }
     catch { fail({ message: "Invalid activity received. Reconnect to continue." }); }
   });
   const fail = (error) => {
     if (state.source !== source) return;
     disconnect();
-    $("stream-status").textContent = "Disconnected. Reconnect to receive new activity.";
+    $("stream-status").textContent = "Disconnected. Reconnect to resume after the last activity.";
     if (error?.message) showError(error);
   };
   source.addEventListener("stream_error", (event) => { try { fail(JSON.parse(event.data)); } catch { fail(); } });
-  source.onerror = () => fail(); // PID has no replay, so a reconnect must be explicit.
+  source.addEventListener("complete", () => {
+    if(state.source!==source) return;
+    disconnect(); $("stream-status").textContent="Retained history loaded. Harness is stopped.";
+  });
+  source.onerror = () => fail();
 }
 function selectConversation(id) {
   state.selection++;

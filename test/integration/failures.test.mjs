@@ -29,7 +29,7 @@ async function eventually(predicate, timeout = 5000) {
 }
 
 test(
-  "lost send acknowledgment retains request ID, retry deduplicates, and slow watch readers terminate without stopping execution",
+  "lost send acknowledgment retains request ID, retry deduplicates, and slow watch readers pull persisted pages without stopping execution",
   { timeout: 20000 },
   async () => {
     const directory = await mkdtemp(join(tmpdir(), "pid-failures-"));
@@ -101,11 +101,13 @@ test(
         }, context);
         await new Promise((resolve) => setTimeout(resolve, 2));
       }
-      await eventually(() => client.streams.size === 0);
-      await assert.rejects(
-        stream[Symbol.asyncIterator]().next(),
-        (error) => error.code === "activity_overflow",
-      );
+      assert.equal(client.streams.size,1);
+      const iterator=stream[Symbol.asyncIterator]();
+      const first=await iterator.next();
+      assert.equal(first.value.text,"activity 0:0");
+      assert.equal(typeof first.value.cursor,"string");
+      assert.ok(client.streams.values().next().value.queue.length<=32);
+      await stream.close();
       assert.equal((await client.harnesses.list())[0].actual, "running");
       assert.equal(
         (

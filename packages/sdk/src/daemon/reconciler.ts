@@ -1,12 +1,7 @@
 import { mkdir, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { HarnessOptions } from "@earendil-works/pi-durable";
-import type {
-  Activity,
-  DesiredState,
-  ErrorInfo,
-  HarnessInfo,
-} from "../types.js";
+import type { DesiredState, ErrorInfo, HarnessInfo } from "../types.js";
 import { errorInfo, PidError } from "../protocol.js";
 import { Activities } from "./activities.js";
 import { Runtime } from "./harness.js";
@@ -29,7 +24,7 @@ export class Reconciler {
   constructor(
     readonly store: Store,
     private readonly models: HarnessOptions["models"],
-    private readonly emit: (id: string, activity: Activity) => void,
+    private readonly emit: (id: string) => void,
     private readonly endStreams: (id: string, error: ErrorInfo) => void,
   ) {
     this.timer = setInterval(() => {
@@ -134,14 +129,7 @@ export class Reconciler {
             state.actual = "starting";
             const directory = join(this.store.stateDir, "harnesses", id);
             await mkdir(directory, { recursive: true, mode: 0o700 });
-            const activities = new Activities(
-              (activity) => this.emit(id, activity),
-              () =>
-                this.endStreams(id, {
-                  code: "activity_overflow",
-                  message: "Native activity processing exceeded its bound",
-                }),
-            );
+            const activities = new Activities(() => this.emit(id));
             let runtime: Runtime | undefined;
             runtime = await Runtime.open(
               join(directory, "session.sqlite"),
@@ -149,6 +137,7 @@ export class Reconciler {
               this.models,
               {
                 activities,
+                history: { store: this.store.history, harnessId: id },
                 failed: (error) => {
                   if (!runtime || state.runtime !== runtime) return;
                   state.failed = true;
@@ -175,6 +164,11 @@ export class Reconciler {
             return;
           }
           state.actual = spec.desired === "absent" ? "destroying" : "stopping";
+          if (spec.desired === "absent")
+            this.endStreams(id, {
+              code: "harness_destroyed",
+              message: "Harness history is being destroyed",
+            });
           await this.closeRuntime(id, state);
           if (this.store.get(id)?.desired !== spec.desired) continue;
           if (spec.desired === "absent") {
@@ -182,6 +176,7 @@ export class Reconciler {
               recursive: true,
               force: true,
             });
+            await this.store.history.remove(id);
             this.store.remove(id);
             state.actual = "absent";
             this.states.delete(id);
@@ -236,13 +231,19 @@ export class Reconciler {
     limit?: number,
     cursor?: string,
   ): Promise<import("../types.js").ConversationPage> {
+    return this.read(ref, (runtime) => runtime.list(limit, cursor));
+  }
+  async read<T>(
+    ref: string,
+    action: (runtime: Runtime) => Promise<T>,
+  ): Promise<T> {
     const id = this.store.resolve(ref);
     return this.serial(id, async () => {
       const spec = this.store.get(id);
       if (!spec || spec.desired === "absent")
         throw new PidError("harness_destroying", "Harness deletion is pending");
       const running = this.state(id).runtime;
-      if (running) return running.list(limit, cursor);
+      if (running) return action(running);
       const file = join(this.store.stateDir, "harnesses", id, "session.sqlite");
       try {
         await stat(file);
@@ -254,9 +255,10 @@ export class Reconciler {
       }
       const reader = await Runtime.open(file, spec, this.models, {
         readOnly: true,
+        history: { store: this.store.history, harnessId: id },
       });
       try {
-        return await reader.list(limit, cursor);
+        return await action(reader);
       } finally {
         await reader.close();
       }

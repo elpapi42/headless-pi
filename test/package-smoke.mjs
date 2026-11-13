@@ -115,6 +115,9 @@ try {
   const watch=await client.watch(harness.id); await watch.close();
   assert.equal((await client.conversations.list("packed")).items[0].id,conversation.id);
   await client.harnesses.stop("packed");
+  const snapshot=await client.watch("packed",{from:"start",follow:false});
+  const retained=[];for await(const item of snapshot) retained.push(item);
+  assert.deepEqual(retained,[]);
   assert.equal((await client.conversations.list("packed")).items[0].id,conversation.id);
   console.log(JSON.stringify({sdkOnly:true,harnessId:harness.id,conversationId:conversation.id}));
 } finally {await client.close();}
@@ -131,8 +134,11 @@ try {
   await writeFile(
     join(sdkProject, "types.ts"),
     `
-import {connect, type Activity} from "@elpapi42/pid-sdk";
+import {connect, type Activity, type WatchOptions} from "@elpapi42/pid-sdk";
 const client=await connect();
+const options:WatchOptions={from:{after:"opaque-cursor"},follow:false};
+const stream=await client.watch("packed",options);
+for await(const activity of stream) {const cursor:string=activity.cursor;}
 const receipt=await client.send("packed",1,"test",{wait:true});
 const status: "done"|"unanswered"|undefined=receipt.settlement?.status;
 function text(item:Activity): string|undefined {if(item.type==="assistant_message") return item.text;}
@@ -194,6 +200,8 @@ await client.close();
     JSON.parse(conversations.stdout).items[0].id,
     sdkProof.conversationId,
   );
+  const history=await execute(pid,["watch","-H","packed","--from","start","--no-follow","--json"],{env});
+  assert.equal(history.stdout,"");assert.equal(history.stderr,"");
   await execute(pid, ["harness", "destroy", "packed"], { env });
   assert.deepEqual(
     JSON.parse(
@@ -208,6 +216,7 @@ await client.close();
       packedDaemon: "passed",
       packedBootstrap: "passed",
       packedCli: "passed",
+      packedHistory: "passed",
     }),
   );
 } finally {

@@ -18,10 +18,22 @@ import {
 } from "../protocol.js";
 import type { Frame, Request } from "../protocol.js";
 import { endpoint, prepareRuntimeDirectory } from "../paths.js";
-import type { Activity, ConversationOptions, ErrorInfo } from "../types.js";
+import type { ConversationOptions, ErrorInfo } from "../types.js";
 import { Credentials } from "./auth.js";
 import { Reconciler } from "./reconciler.js";
 import { Store } from "./store.js";
+import { boundary, ZERO, type Position } from "./activity-store.js";
+import { visibility, visible, historyPage } from "./history.js";
+type Watch = {
+  harness: string;
+  conversationId?: number;
+  after: Position;
+  high: number;
+  follow: boolean;
+  reading: boolean;
+  notified: boolean;
+  rules: Awaited<ReturnType<typeof visibility>>;
+};
 type Peer = {
   key: string;
   route: Buffer;
@@ -29,13 +41,7 @@ type Peer = {
   lastSeen: number;
   abort: AbortController;
   pending: Set<string>;
-  subscriptions: Map<
-    string,
-    {
-      harness: string;
-      conversationId?: number;
-    }
-  >;
+  subscriptions: Map<string, Watch>;
 };
 type Prompt = {
   peer: Peer;
@@ -61,7 +67,8 @@ const allowed: Record<Request["command"], readonly string[]> = {
     "whenIdle",
     "wait",
   ],
-  watch: ["ref", "conversationId", "subscriptionId"],
+  watch: ["ref", "conversationId", "subscriptionId", "from", "follow"],
+  "watch.next": ["subscriptionId"],
   unwatch: ["subscriptionId", "all"],
   compact: ["ref", "conversationId", "instructions", "wait"],
   abort: ["ref", "conversationId", "background"],
@@ -105,7 +112,7 @@ export class Server {
     this.reconciler = new Reconciler(
       store,
       models,
-      (id, activity) => this.broadcast(id, activity),
+      (id) => this.broadcast(id),
       (id, error) => this.endStreams(id, error),
     );
     this.timer = setInterval(() => {
@@ -219,20 +226,21 @@ export class Server {
       this.sending = false;
     }
   }
-  private broadcast(harness: string, activity: Activity): void {
+  private broadcast(harness: string): void {
     for (const peer of this.peers.values())
-      for (const [subscriptionId, filter] of peer.subscriptions)
-        if (
-          filter.harness === harness &&
-          (filter.conversationId === undefined ||
-            filter.conversationId === activity.conversationId)
-        )
-          this.send(peer, { type: "activity", subscriptionId, activity });
+      for (const [subscriptionId, watch] of peer.subscriptions)
+        if (watch.harness === harness && watch.follow && !watch.notified) {
+          watch.notified = true;
+          this.send(peer, { type: "subscription.ready", subscriptionId });
+        }
   }
   private endStreams(harness: string, error: ErrorInfo): void {
     for (const peer of this.peers.values())
       for (const [subscriptionId, filter] of peer.subscriptions)
-        if (filter.harness === harness) {
+        if (
+          filter.harness === harness &&
+          (filter.follow || error.code !== "harness_stopped")
+        ) {
           peer.subscriptions.delete(subscriptionId);
           this.send(peer, { type: "subscription.end", subscriptionId, error });
         }
@@ -537,28 +545,124 @@ export class Server {
           );
       case "watch": {
         const harness = this.store.resolve(ref());
-        const runtime = this.reconciler.runtime(harness);
+        const follow =
+          a.follow === undefined ? true : optionalBoolean(a.follow, "follow");
+        if (follow) this.reconciler.runtime(harness);
         const conversationId =
           a.conversationId === undefined
             ? undefined
             : idField(a.conversationId);
-        if (conversationId !== undefined)
-          await runtime.conversation(conversationId);
+        const from = a.from === undefined ? "now" : a.from;
+        if (
+          from !== "now" &&
+          from !== "start" &&
+          (!from ||
+            typeof from !== "object" ||
+            Array.isArray(from) ||
+            Object.keys(from).length !== 1 ||
+            !("after" in from) ||
+            typeof from.after !== "string")
+        )
+          throw new PidError(
+            "invalid_request",
+            "Invalid activity start position",
+          );
         const subscriptionId = textField(
           a.subscriptionId,
           "subscriptionId",
           128,
         );
-        if (
-          peer.subscriptions.size >= 128 ||
-          peer.subscriptions.has(subscriptionId)
-        )
-          throw new PidError(
-            "subscription_limit",
-            "Subscription already exists or exceeds client limits",
-          );
-        peer.subscriptions.set(subscriptionId, { harness, conversationId });
+        await this.reconciler.read(harness, async (runtime) => {
+          const rules = await visibility(runtime.storage, conversationId);
+          const high = this.store.history.meta(harness).high;
+          const after =
+            from === "start"
+              ? ZERO
+              : from === "now"
+                ? boundary(high)
+                : this.store.history.decode(
+                    harness,
+                    conversationId,
+                    (from as { after: string }).after,
+                  );
+          if (
+            typeof from === "object" &&
+            !visible(this.store.history.item(harness, after)!, rules)
+          )
+            throw new PidError(
+              "invalid_cursor",
+              "Activity cursor is not visible in this conversation",
+            );
+          if (follow) this.reconciler.runtime(harness);
+          if (
+            peer.subscriptions.size >= 128 ||
+            peer.subscriptions.has(subscriptionId)
+          )
+            throw new PidError(
+              "subscription_limit",
+              "Subscription already exists or exceeds client limits",
+            );
+          if (peer.abort.signal.aborted)
+            throw new PidError("client_closed", "Client disconnected");
+          peer.subscriptions.set(subscriptionId, {
+            harness,
+            conversationId,
+            after,
+            high,
+            follow,
+            reading: false,
+            notified: false,
+            rules,
+          });
+        });
         return { subscriptionId };
+      }
+      case "watch.next": {
+        const subscriptionId = textField(
+          a.subscriptionId,
+          "subscriptionId",
+          128,
+        );
+        const watch = peer.subscriptions.get(subscriptionId);
+        if (!watch)
+          throw new PidError(
+            "subscription_not_found",
+            "Activity subscription is closed",
+          );
+        if (watch.reading)
+          throw new PidError(
+            "subscription_in_use",
+            "An activity page is already pending",
+          );
+        watch.reading = true;
+        watch.notified = false;
+        try {
+          const page = await this.reconciler.read(watch.harness, (runtime) =>
+            historyPage(
+              runtime.storage,
+              this.store.history,
+              watch.harness,
+              watch.conversationId,
+              watch.rules,
+              watch.after,
+              watch.high,
+            ),
+          );
+          watch.after = page.after;
+          const done = page.exhausted && !watch.follow;
+          if (done) peer.subscriptions.delete(subscriptionId);
+          else if (page.exhausted) {
+            watch.after = boundary(watch.high);
+            watch.high = this.store.history.meta(watch.harness).high;
+            if (watch.high > watch.after[0] && !watch.notified) {
+              watch.notified = true;
+              this.send(peer, { type: "subscription.ready", subscriptionId });
+            }
+          }
+          return { items: page.items, done };
+        } finally {
+          watch.reading = false;
+        }
       }
       case "unwatch": {
         if (optionalBoolean(a.all, "all")) peer.subscriptions.clear();

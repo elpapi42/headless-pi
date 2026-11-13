@@ -1,14 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { Dealer } from "zeromq";
 import { endpoint, validateEndpoint } from "./paths.js";
-import {
-  decode,
-  encode,
-  MAX_QUEUE_BYTES,
-  MAX_QUEUE_ITEMS,
-  PidError,
-  VERSION,
-} from "./protocol.js";
+import { decode, encode, PidError, VERSION } from "./protocol.js";
 import type { Command, Frame } from "./protocol.js";
 import type {
   Activity,
@@ -17,63 +10,63 @@ import type {
   AuthPrompt,
   Client,
   DaemonInfo,
-  ErrorInfo,
 } from "./types.js";
 class Subscription implements ActivitySubscription {
-  private queue: {
-    activity: Activity;
-    bytes: number;
-  }[] = [];
-  private bytes = 0;
-  private waiter?: {
-    resolve: (value: IteratorResult<Activity>) => void;
-    reject: (error: unknown) => void;
-  };
+  private queue: Activity[] = [];
+  private wakePending = true;
+  private waiter?: () => void;
   private ended = false;
   private failure?: Error;
   private consumed = false;
-  constructor(private readonly unsubscribe: () => Promise<void>) {}
-  push(activity: Activity): void {
-    if (this.ended) return;
-    if (this.waiter) {
-      const waiter = this.waiter;
-      this.waiter = undefined;
-      waiter.resolve({ value: activity, done: false });
-      return;
-    }
-    const bytes = Buffer.byteLength(JSON.stringify(activity));
-    if (
-      this.queue.length >= MAX_QUEUE_ITEMS ||
-      this.bytes + bytes > MAX_QUEUE_BYTES
-    ) {
-      this.end(
-        new PidError(
-          "activity_overflow",
-          "Activity consumer is too slow; subscribe again",
-        ),
-      );
-      void this.unsubscribe().catch(() => {});
-      return;
-    }
-    this.queue.push({ activity, bytes });
-    this.bytes += bytes;
+  private tail: Promise<unknown> = Promise.resolve();
+  constructor(
+    private readPage: () => Promise<{ items: Activity[]; done: boolean }>,
+    private unsubscribe: () => Promise<void>,
+  ) {}
+  wake(): void {
+    this.wakePending = true;
+    this.waiter?.();
+    this.waiter = undefined;
   }
   end(error?: Error): void {
-    if (this.ended) return;
     this.ended = true;
     this.failure = error;
-    this.queue = [];
-    this.bytes = 0;
-    if (this.waiter) {
-      if (error) this.waiter.reject(error);
-      else this.waiter.resolve({ done: true, value: undefined });
-      this.waiter = undefined;
-    }
+    if (error) this.queue = [];
+    this.wake();
   }
   async close(): Promise<void> {
-    if (this.ended) return;
+    const ended = this.ended;
     this.end();
-    await this.unsubscribe();
+    this.queue = [];
+    if (!ended) await this.unsubscribe();
+  }
+  private async next(): Promise<IteratorResult<Activity>> {
+    while (true) {
+      if (this.failure) throw this.failure;
+      const activity = this.queue.shift();
+      if (activity) return { value: activity, done: false };
+      if (this.ended) return { value: undefined, done: true };
+      if (!this.wakePending)
+        await new Promise<void>((resolve) => {
+          this.waiter = resolve;
+        });
+      if (this.ended) continue;
+      // A notification received during the RPC remains pending, including an empty replay-to-live transition.
+      this.wakePending = false;
+      try {
+        const page = await this.readPage();
+        if (this.ended) continue;
+        this.queue = page.items;
+        if (page.done) {
+          this.end();
+        } else if (page.items.length) this.wakePending = true;
+      } catch (error) {
+        this.end(
+          error instanceof Error ? error : new Error("Activity read failed"),
+        );
+        void this.unsubscribe().catch(() => {});
+      }
+    }
   }
   [Symbol.asyncIterator](): AsyncIterator<Activity> {
     if (this.consumed)
@@ -83,17 +76,10 @@ class Subscription implements ActivitySubscription {
       );
     this.consumed = true;
     return {
-      next: async () => {
-        if (this.failure) throw this.failure;
-        const next = this.queue.shift();
-        if (next) {
-          this.bytes -= next.bytes;
-          return { value: next.activity, done: false };
-        }
-        if (this.ended) return { done: true, value: undefined };
-        return new Promise<IteratorResult<Activity>>((resolve, reject) => {
-          this.waiter = { resolve, reject };
-        });
+      next: () => {
+        const next = this.tail.then(() => this.next());
+        this.tail = next.catch(() => {});
+        return next;
       },
       return: async () => {
         await this.close();
@@ -217,6 +203,7 @@ export class Connection implements Client {
         "conversation.list",
         "watch",
         "unwatch",
+        "watch.next",
       ].includes(item.command)
     )
       return new PidError("daemon_unavailable", message);
@@ -257,8 +244,8 @@ export class Connection implements Client {
               ),
             );
           else item.resolve(frame.result);
-        } else if (frame.type === "activity")
-          this.streams.get(frame.subscriptionId)?.push(frame.activity);
+        } else if (frame.type === "subscription.ready")
+          this.streams.get(frame.subscriptionId)?.wake();
         else if (frame.type === "subscription.end") {
           const stream = this.streams.get(frame.subscriptionId);
           this.streams.delete(frame.subscriptionId);
@@ -397,10 +384,20 @@ export class Connection implements Client {
     this.rpc("abort", { ref, conversationId, ...options }, 0);
   readonly watch: Client["watch"] = async (ref, options = {}) => {
     const subscriptionId = randomUUID();
-    const subscription = new Subscription(async () => {
-      this.streams.delete(subscriptionId);
-      if (!this.closed) await this.rpc("unwatch", { subscriptionId });
-    });
+    const subscription = new Subscription(
+      async () => {
+        const page = await this.rpc<{ items: Activity[]; done: boolean }>(
+          "watch.next",
+          { subscriptionId },
+        );
+        if (page.done) this.streams.delete(subscriptionId);
+        return page;
+      },
+      async () => {
+        this.streams.delete(subscriptionId);
+        if (!this.closed) await this.rpc("unwatch", { subscriptionId });
+      },
+    );
     this.streams.set(subscriptionId, subscription);
     try {
       await this.rpc("watch", { ref, ...options, subscriptionId });

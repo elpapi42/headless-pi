@@ -59,7 +59,7 @@ try {
 | `conversations.create(ref, { fork, at?, model? })` | Native fork, latest entry by default, inherited model unless overridden. |
 | `conversations.list(ref, { limit?, cursor? }?)` | `{ items, next? }`, including stopped harnesses. Default page size 50, maximum 500. |
 | `send(ref, conversationId, message, options?)` | `{ submissionId, requestId, settlement? }`. |
-| `watch(ref, { conversationId? }?)` | Acknowledged async iterable with `close()`. |
+| `watch(ref, { conversationId?, from?, follow? }?)` | Acknowledged async iterable with `close()`. |
 | `compact(ref, conversationId, { instructions?, wait? }?)` | `{ taskId, outcome?, settlement? }`. |
 | `abort(ref, conversationId, { background? }?)` | Abort native work, optionally including background tasks. |
 | `auth.login(provider, interaction)` | Native authentication, returning `{ provider, type }`. |
@@ -91,19 +91,37 @@ The daemon supplies the provider with the app name `PID` and one stable installa
 
 ## Activity
 
-Each object has `type`, `conversationId`, and type-specific fields:
+Each object has `type`, `conversationId`, an opaque `cursor`, and type-specific fields:
 
 | Type | Fields |
 | --- | --- |
 | `thinking`, `assistant_message`, `user_message` | `entryId`, `index`, `text` |
 | `image` | `index`, `source`, `mimeType`, `base64`, available `entryId` or `callId` |
-| `tool_call` | `callId`, `name`, `arguments`, optional `parentCallId` |
-| `tool_result` | `callId`, optional `text`, `error`, `truncated: true` |
+| `tool_call` | `callId`, `name`, `arguments`, optional `parentCallId`, `entryId`, `index` |
+| `tool_result` | `callId`, optional `text`, `error`, `truncated: true`, `entryId` |
 | `error` | `code`, `message`, optional `taskId` |
 
 Parts are complete native commits, not tokens. Redacted thinking and provider signatures are omitted. Tool images precede the closing tool result. Internal prompts and compaction summaries are omitted. Watching a harness includes extension-created conversations.
 
-There is no activity persistence, replay, or durable cursor. Each subscription has a bounded buffer of 1,024 items or 32 MiB. Slow consumers receive `activity_overflow`. Transport loss ends the subscription. Closing a subscription or client leaves accepted work running. Native transcript storage remains persistent and can grow.
+`watch` defaults to `{ from: "now", follow: true }`. Set `from: "start"` for all retained activity, or `from: { after: cursor }` to resume strictly after a processed activity. Set `follow: false` for a finite snapshot fixed when the subscription attaches. Historical and new activity use the same shape and ordering. Save the cursor after processing each activity. Transport loss ends the subscription explicitly. Reconnect with the last saved cursor. Closing a listener leaves accepted work running.
+
+```ts
+const stream = await client.watch("worker", {
+  conversationId: 2,
+  from: lastCursor ? { after: lastCursor } : "start",
+  follow: true,
+});
+for await (const activity of stream) {
+  await processActivity(activity);
+  lastCursor = activity.cursor;
+}
+```
+
+Cursors identify a native commit, record, and activity offset. They remain valid across daemon and harness restarts. They belong to one harness and conversation filter. A foreign, malformed, or unavailable cursor returns `invalid_cursor`. Treat cursors as opaque. They are continuation positions, not authorization tokens or exactly-once delivery receipts. Harness-wide streams include each source entry once. Conversation streams include inherited fork entries through the native cutoff and label them with the selected conversation ID. Supplemental operational activity stays on its original conversation. Compaction does not erase old entries from replay.
+
+Durable SQLite retains transcript content. LMDB holds ordered entry references and supplemental nested-tool/error payloads. Capture runs without watchers. Supplemental payloads first share their source transaction in a private Durable outbox document, then enter LMDB. Recovery drains pending documents and indexes missing entries before serving history. Retiring an outbox clears its payload but leaves small native document metadata. Existing transcripts are available after upgrade; previously transient supplemental activity cannot be reconstructed.
+
+Readers request pages of at most 32 activities, normally at most 1 MiB. A single larger activity may occupy one page, within the 32 MiB transport limit. Slow readers do not accumulate an unbounded memory queue. History remains until harness destruction; stop and restart preserve it. `follow: false` works for stopped harnesses without loading extensions or resuming tasks. The private protocol is version 2, so upgrade the SDK, daemon, CLI, and web process together. Back up the complete state directory with the daemon stopped to keep SQLite and LMDB consistent.
 
 Extensions load from `<cwd>/.pid/extensions/` as native Durable default exports, either one object or an array. Supported direct files are `.js`, `.mjs`, `.ts`, and `.mts`, excluding `.d.ts` and `.d.mts`. For each immediate folder, `package.json` can declare `"pi": { "extensions": ["./src/main.ts"] }` with explicit relative module paths. That declaration takes precedence, including an empty array. Otherwise PID selects `index.ts`, `index.js`, `index.mts`, or `index.mjs`, in that order. Helper modules load through imports, without recursive discovery or manifest glob expansion.
 

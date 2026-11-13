@@ -26,6 +26,8 @@ import type {
 } from "../types.js";
 import { idField, PidError, textField } from "../protocol.js";
 import { Activities } from "./activities.js";
+import { ActivityCapture } from "./activity-capture.js";
+import { ActivityStore } from "./activity-store.js";
 import { discoverExtensions } from "./extensions.js";
 export function modelRef(value: string): {
   provider: string;
@@ -55,9 +57,7 @@ function cursorDecode(token?: string): Cursor | undefined {
 }
 export class Runtime {
   private environments = new Map<string, NodeExecutionEnv>();
-  private observation?: {
-    detach(): void;
-  };
+  private closeHistory?: () => Promise<void>;
   private hooks?: ReturnType<typeof registerHooks>;
   private constructor(
     readonly native: Harness,
@@ -70,6 +70,7 @@ export class Runtime {
     models: HarnessOptions["models"],
     options: {
       readOnly?: boolean;
+      history?: { store: ActivityStore; harnessId: string };
       activities?: Activities;
       failed?: (error: unknown) => void;
     } = {},
@@ -142,10 +143,25 @@ export class Runtime {
       throw error;
     }
     let runtime: Runtime | undefined;
+    let ownedHistory: ReturnType<typeof ActivityStore.open> | undefined;
     const envs = new Map<string, NodeExecutionEnv>();
     try {
-      const native = await Harness.open(
+      ownedHistory = options.history
+        ? undefined
+        : ActivityStore.open(file + ".activity");
+      const history = options.history ?? {
+        store: ownedHistory!.store,
+        harnessId: "native",
+      };
+      const capture = new ActivityCapture(
         storage,
+        history.store,
+        history.harnessId,
+        (items) => options.activities?.publish(items),
+      );
+      await capture.recover();
+      const native = await Harness.open(
+        capture.wrap(),
         {
           models,
           registry,
@@ -170,15 +186,12 @@ export class Runtime {
       runtime.hooks = hooks;
       // Keep ownership of environments created after open, too.
       runtime.environments = envs;
-      if (options.activities)
-        runtime.observation = native.observeCommits({
-          advance: (publication) => options.activities!.advance(publication),
-          end: () => {},
-        });
+      runtime.closeHistory = ownedHistory?.close;
       return runtime;
     } catch (error) {
       hooks?.deregister();
       await storage.close(context).catch(() => {});
+      await ownedHistory?.close();
       await Promise.allSettled(
         [...envs.values()].map((env) => env.cleanup(context)),
       );
@@ -365,7 +378,7 @@ export class Runtime {
     try {
       await this.native.close(context);
     } finally {
-      this.observation?.detach();
+      await this.closeHistory?.();
       this.activities?.close();
       this.hooks?.deregister();
       await Promise.all(

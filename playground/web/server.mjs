@@ -133,7 +133,12 @@ export function createWebServer() {
       } else if (request.method === "GET" && url.pathname === "/api/activity") {
         const harness = text(url.searchParams.get("harness"), "harness");
         const conversation = positive(url.searchParams.get("conversation"), "conversation");
-        subscription = await client.watch(harness, { conversationId: conversation });
+        const after=url.searchParams.get("after");
+        const from=url.searchParams.get("from");
+        const follow=url.searchParams.get("follow");
+        if((after!==null && from!==null) || (from!==null && !["now","start"].includes(from)) || (follow!==null && !["true","false"].includes(follow)))
+          throw new PidError("invalid_argument","Invalid activity stream options");
+        subscription = await client.watch(harness, { conversationId: conversation,from:after!==null?{after}:from??"now",follow:follow!=="false" });
         response.writeHead(200, { "Content-Type": "text/event-stream; charset=utf-8", Connection: "keep-alive" });
         const write = async (event, value) => {
           if (!response.write(`event: ${event}\ndata: ${JSON.stringify(value)}\n\n`))
@@ -141,6 +146,7 @@ export function createWebServer() {
         };
         await write("ready", { harness, conversation });
         for await (const activity of subscription) await write("activity", activity);
+        await write("complete", { harness, conversation });
         response.end();
         return;
       } else {

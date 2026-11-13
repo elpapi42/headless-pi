@@ -1,5 +1,5 @@
-import type { Activity, AuthEvent, ErrorInfo } from "./types.js";
-export const VERSION = 1;
+import type { AuthEvent, ErrorInfo } from "./types.js";
+export const VERSION = 2;
 export const MAX_FRAME_BYTES = 32 * 1024 * 1024;
 export const MAX_QUEUE_BYTES = 32 * 1024 * 1024;
 export const MAX_QUEUE_ITEMS = 1024;
@@ -14,6 +14,7 @@ export const COMMANDS = [
   "send",
   "watch",
   "unwatch",
+  "watch.next",
   "compact",
   "abort",
   "auth.login",
@@ -22,7 +23,7 @@ export const COMMANDS = [
 ] as const;
 export type Command = (typeof COMMANDS)[number];
 export type Request = {
-  v: 1;
+  v: 2;
   id: string;
   instance?: string;
   command: Command;
@@ -30,7 +31,7 @@ export type Request = {
 };
 export type Frame =
   | {
-      v: 1;
+      v: 2;
       instance: string;
       type: "response";
       id: string;
@@ -38,28 +39,27 @@ export type Frame =
       error?: ErrorInfo;
     }
   | {
-      v: 1;
+      v: 2;
       instance: string;
-      type: "activity";
+      type: "subscription.ready";
       subscriptionId: string;
-      activity: Activity;
     }
   | {
-      v: 1;
+      v: 2;
       instance: string;
       type: "subscription.end";
       subscriptionId: string;
       error?: ErrorInfo;
     }
   | {
-      v: 1;
+      v: 2;
       instance: string;
       type: "auth.event";
       id: string;
       event: AuthEvent;
     }
   | {
-      v: 1;
+      v: 2;
       instance: string;
       type: "auth.prompt";
       id: string;
@@ -67,7 +67,7 @@ export type Frame =
       prompt: unknown;
     }
   | {
-      v: 1;
+      v: 2;
       instance: string;
       type: "auth.prompt.cancel";
       id: string;

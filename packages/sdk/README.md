@@ -73,8 +73,8 @@ All three operations share the bootstrap lock. Stop and restart reject unsupport
 | `harnesses.list()` | All declared harnesses, observed states, and errors. |
 | `harnesses.stop(ref)` | Persist stopped intent, close runtime, preserve data. |
 | `harnesses.destroy(ref)` | Persist absent intent, delete managed data, unregister after cleanup. |
-| `conversations.create(ref, { model, extensions? })` | New conversation with `provider/model` and optional add/remove policy. |
-| `conversations.create(ref, { fork, at?, model?, extensions? })` | Native fork, latest entry by default. Inherits model and extension policy unless overridden. |
+| `conversations.create(ref, { model, extensions?, requestId? })` | New conversation with `provider/model` and optional add/remove policy. |
+| `conversations.create(ref, { fork, at?, model?, extensions?, requestId? })` | Native fork, latest entry by default. Inherits model and extension policy unless overridden. |
 | `conversations.configure(ref, conversationId, { extensions? })` | Replace the extension policy, or clear it with `null`. Returns the conversation summary. |
 | `conversations.list(ref, { limit?, cursor? }?)` | `{ items, next? }`, including stopped harnesses. Default page size 50, maximum 500. |
 | `send(ref, conversationId, message, options?)` | `{ submissionId, requestId, settlement? }`. |
@@ -87,6 +87,8 @@ All three operations share the bootstrap lock. Stop and restart reject unsupport
 Harness IDs have six random lowercase letters or digits, with collision retries. Names are unique. Conversation, entry, task, and submission IDs are native positive integers scoped to a harness. Tool call and request IDs are strings.
 
 Send options are `requestId?`, `whenBusy?: "follow-up" | "steer" | "reject"`, `whenIdle?: "run" | "reject"`, and `wait?: boolean`. Defaults are follow-up, run, and no wait. Use the same request ID and message when retrying an uncertain submission. A `delivery_uncertain` error includes the request ID. PID does not retry mutations automatically. Native submission and task settlement types are retained in receipts.
+
+Conversation creation also accepts a harness-scoped `requestId`. Repeating it with identical creation options returns the original conversation, including after a lost response or daemon restart. Different options return `request_id_conflict`. The receipt shares the native SQLite creation transaction and adds no LMDB index. An omitted fork entry is resolved only on the first creation. Without a request ID, each call creates a new conversation. A daemon with this addition is required.
 
 `PidError` has `code`, `message`, optional `details`, and `toJSON()`. A failed lifecycle command can leave accepted desired intent in place. List harnesses to inspect convergence. Reconnect explicitly after a daemon restart or a lost connection.
 

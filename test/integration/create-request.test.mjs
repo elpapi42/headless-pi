@@ -1,0 +1,45 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, mkdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createModels, fauxProvider } from "@earendil-works/pi-ai";
+import { Server } from "../../packages/sdk/dist/daemon/server.js";
+import { connect } from "../../packages/sdk/dist/index.js";
+
+test("creation receipts survive lost replies, concurrent clients, and daemon restart", { timeout: 30000 }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), "pid-create-request-"));
+  const previous = process.env.XDG_RUNTIME_DIR;
+  process.env.XDG_RUNTIME_DIR = join(dir, "run");
+  const models = createModels(); models.setProvider(fauxProvider().provider);
+  await mkdir(join(dir, "project"));
+  let server, a, b;
+  try {
+    server = await Server.open(join(dir, "state"), { models });
+    a = await connect(); b = await connect();
+    const h = await a.harnesses.start(join(dir, "project"));
+    const options = { model: "faux/faux-1", requestId: "linear:issue-1" };
+    const [one, two] = await Promise.all([a.conversations.create(h.id, options), b.conversations.create(h.id, options)]);
+    assert.equal(one.id, two.id);
+    await assert.rejects(a.conversations.create(h.id, { ...options, model: "faux/other" }), e => e.code === "request_id_conflict");
+    await assert.rejects(a.conversations.create(h.id, { ...options, extensions: null }), e => e.code === "invalid_request");
+    const runtime = server.reconciler.runtime(h.id);
+    const summary = runtime.summary.bind(runtime);
+    let fail = true;
+    runtime.summary = async id => { if (fail) { fail = false; throw new Error("lost creation response"); } return summary(id); };
+    await assert.rejects(a.conversations.create(h.id, { ...options, requestId: "lost" }));
+    const recovered = await a.conversations.create(h.id, { ...options, requestId: "lost" });
+    assert.equal((await a.conversations.list(h.id)).items.length, 2);
+    await a.close(); await b.close(); await server.close();
+    server = await Server.open(join(dir, "state"), { models }); a = await connect();
+    assert.equal((await a.conversations.create(h.id, options)).id, one.id);
+    assert.equal((await a.conversations.create(h.id, { ...options, requestId: "lost" })).id, recovered.id);
+    assert.equal((await a.conversations.list(h.id)).items.length, 2);
+    const unkeyed = await a.conversations.create(h.id, { model: "faux/faux-1" });
+    assert.notEqual(unkeyed.id, one.id);
+  } finally {
+    await a?.close(); await b?.close(); await server?.close();
+    if (previous === undefined) delete process.env.XDG_RUNTIME_DIR; else process.env.XDG_RUNTIME_DIR = previous;
+    await rm(dir, { recursive: true, force: true });
+  }
+});

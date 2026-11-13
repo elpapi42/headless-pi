@@ -55,6 +55,8 @@ export type ConversationConfiguration = {
   extensions?: ExtensionSelection | null;
 };
 export type ConversationOptions = {
+  /** Reuse with identical options after uncertain creation. Scoped to this harness. */
+  requestId?: string;
   /** Omission inherits defaults on creation, or the parent's policy when forking. */
   extensions?: ExtensionSelection;
 } & (

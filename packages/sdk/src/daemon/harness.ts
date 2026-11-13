@@ -1,11 +1,12 @@
 import { join } from "node:path";
+import { createHash } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { registerHooks } from "node:module";
 import {
   BACKGROUND_CONTEXT as context,
   withAbortSignal,
 } from "@earendil-works/chord/context";
-import { AgentDoc, Harness, createRegistry } from "@earendil-works/pi-durable";
+import { AgentDoc, Harness, createRegistry, defineDocFamily } from "@earendil-works/pi-durable";
 import type {
   AgentChange,
   Conversation,
@@ -32,6 +33,12 @@ import { Activities } from "./activities.js";
 import { ActivityCapture } from "./activity-capture.js";
 import { ActivityStore } from "./activity-store.js";
 import { defaultExtensions, discoverExtensions } from "./extensions.js";
+
+const CreationRequest = defineDocFamily<{ fingerprint: string; conversationId: number }, null>({
+  kind: "pid.conversation.create", scope: "session", version: 1, family: true,
+  initial: () => ({ fingerprint: "", conversationId: 0 }),
+  checkpointWhen: () => true,
+});
 
 function installedExtensions(
   registry: RegistryReader,
@@ -76,6 +83,7 @@ function cursorDecode(token?: string): Cursor | undefined {
   }
 }
 export class Runtime {
+  private creating: Promise<unknown> = Promise.resolve();
   private environments = new Map<string, NodeExecutionEnv>();
   private closeHistory?: () => Promise<void>;
   private hooks?: ReturnType<typeof registerHooks>;
@@ -287,11 +295,31 @@ export class Runtime {
     spec: HarnessSpec,
     options: ConversationOptions,
   ): Promise<ConversationSummary> {
-    if (options.extensions === null)
-      throw new PidError(
-        "invalid_request",
-        "Creation extensions must be an add/remove object",
-      );
+    // Serialize the read-before-create check. The receipt shares the native creation transaction.
+    const result = this.creating.then(() => this.createOnce(spec, options));
+    this.creating = result.catch(() => {});
+    return result;
+  }
+  private async createOnce(spec: HarnessSpec, options: ConversationOptions): Promise<ConversationSummary> {
+    const policy = options.extensions === undefined ? undefined : extensionSelection(options.extensions);
+    if (policy === null) throw new PidError("invalid_request", "Creation extensions must be an add/remove object");
+    const fingerprint = JSON.stringify({ model: options.model ?? null, fork: options.fork ?? null,
+      at: options.at ?? null, extensions: policy === undefined ? null : { add: policy.add ?? [], remove: policy.remove ?? [] } });
+    const key = options.requestId === undefined ? undefined : createHash("sha256")
+      .update(textField(options.requestId, "requestId", 256)).digest("hex");
+    if (key) {
+      const previous = await this.native.snapshot(CreationRequest, key, context);
+      if (previous) {
+        if (previous.fingerprint !== fingerprint)
+          throw new PidError("request_id_conflict", "Creation request ID was already used with different options");
+        return this.summary(previous.conversationId as ConversationId);
+      }
+    }
+    const init = key ? async (tx: import("@earendil-works/pi-durable").Tx, id: ConversationId) => {
+      const receipt = await tx.doc(CreationRequest, key, null);
+      receipt.fingerprint = fingerprint;
+      receipt.conversationId = id;
+    } : undefined;
     const extensions = this.extensionChange(options.extensions);
     const agent = {
       cwd: spec.cwd,
@@ -320,6 +348,7 @@ export class Runtime {
             ...(options.model ? { model: modelRef(options.model) } : {}),
             ...(extensions === undefined ? {} : { extensions }),
           },
+          init,
         },
         context,
       );
@@ -330,7 +359,7 @@ export class Runtime {
           "New conversations require a model",
         );
       created = await this.native.createConversation(
-        { ownership: { kind: "ownerless" }, agent },
+        { ownership: { kind: "ownerless" }, agent, init },
         context,
       );
     }

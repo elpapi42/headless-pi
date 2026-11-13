@@ -221,6 +221,8 @@ pid conversation list [-h <harness>] [--limit <n>] [--cursor <token>]
 
 Creation also accepts repeatable "--add-extension <name>" and "--remove-extension <name>" flags, including when forking.
 
+Creation accepts optional "--request-id <id>" and SDK "requestId". The key is scoped to the harness. Retrying identical creation options returns the original conversation after concurrent requests, an uncertain reply, or a restart. Different options return "request_id_conflict". A private session-scoped native document receipt is committed atomically with creation or fork, without an LMDB index or migration. An omitted fork entry resolves once, at first creation. Without a request ID, every call creates a new conversation.
+
 pid conversation configure [-h <harness>] [-c <conversation>] [--add-extension <name>] [--remove-extension <name>]
 pid conversation configure [-h <harness>] [-c <conversation>] --inherit-extensions
 

@@ -320,6 +320,7 @@ export async function run(
       .description(
         "Create a conversation with a model, or fork an existing conversation and inherit its model.",
       )
+      .option("--request-id <id>", "Reuse identical creation options safely after uncertain delivery")
       .option(
         "--model <provider/model>",
         "Model for a new conversation, or an override for a fork",
@@ -341,6 +342,7 @@ export async function run(
             model?: string;
             fork?: number;
             at?: number;
+            requestId?: string;
           },
         ) => {
           if (options.at !== undefined && options.fork === undefined)
@@ -355,6 +357,7 @@ export async function run(
               ? { model: options.model! }
               : { fork: options.fork, at: options.at, model: options.model };
           creation.extensions = extensionEdits(options);
+          creation.requestId = options.requestId;
           const api = await connected();
           const target = await resolveHarness(
             api,

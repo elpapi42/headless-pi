@@ -61,7 +61,7 @@ const allowed: Record<Request["command"], readonly string[]> = {
   "harness.list": [],
   "harness.stop": ["ref"],
   "harness.destroy": ["ref"],
-  "conversation.create": ["ref", "model", "fork", "at", "extensions"],
+  "conversation.create": ["ref", "model", "fork", "at", "extensions", "requestId"],
   "conversation.configure": ["ref", "conversationId", "extensions"],
   "conversation.list": ["ref", "limit", "cursor"],
   send: [
@@ -512,6 +512,7 @@ export class Server {
         return this.reconciler.runtime(id).create(this.store.get(id)!, {
           ...options,
           extensions: a.extensions as ConversationOptions["extensions"],
+          ...(a.requestId === undefined ? {} : { requestId: textField(a.requestId, "requestId", 256) }),
         });
       }
       case "conversation.configure":

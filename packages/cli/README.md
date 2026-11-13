@@ -37,7 +37,7 @@ pid harness start [path|id|name] [--name <name>]
 pid harness list
 pid harness stop [harness]
 pid harness destroy [harness]
-pid conversation create [-h <harness>] --model <provider/model> [--add-extension <name>] [--remove-extension <name>]
+pid conversation create [-h <harness>] --model <provider/model> [--request-id <id>] [--add-extension <name>] [--remove-extension <name>]
 pid conversation create [-h <harness>] --fork <conversation> [--at <entry>] [--model <provider/model>] [--add-extension <name>] [--remove-extension <name>]
 pid conversation configure [-h <harness>] [-c <conversation>] [--add-extension <name>] [--remove-extension <name>] [--inherit-extensions]
 pid conversation list [-h <harness>] [--limit <n>] [--cursor <token>]

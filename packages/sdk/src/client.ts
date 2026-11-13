@@ -210,7 +210,8 @@ export class Connection implements Client {
     return new PidError(
       "delivery_uncertain",
       message,
-      item.command === "send" ? { requestId: item.args.requestId } : undefined,
+      item.command === "send" || (item.command === "conversation.create" && item.args.requestId !== undefined)
+        ? { requestId: item.args.requestId } : undefined,
     );
   }
   private async receive(): Promise<void> {

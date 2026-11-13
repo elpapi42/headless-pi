@@ -502,6 +502,10 @@ export async function run(
         "Watch committed activity, optionally with history. Ctrl+C closes only this listener.",
       )
       .option(
+        "--tree",
+        "Include all owned descendant conversations; requires --conversation",
+      )
+      .option(
         "--from <now|start|cursor>",
         "Start position; a cursor resumes strictly after its activity",
         "now",
@@ -515,12 +519,19 @@ export async function run(
           options: TargetOptions & {
             from: string;
             follow: boolean;
+            tree?: boolean;
           },
         ) => {
+          if (options.tree && options.conversation === undefined)
+            throw new PidError(
+              "invalid_argument",
+              "--tree requires --conversation <id>",
+            );
           const api = await connected();
           const target = await resolveHarness(api, options.harness, "watch");
           const subscription = await api.watch(target, {
             conversationId: options.conversation,
+            tree: options.tree,
             from: options.from,
             follow: options.follow,
           });
@@ -531,7 +542,7 @@ export async function run(
           try {
             if (!json())
               await output.line(
-                `Watching harness ${output.plain(target)}${options.conversation ? `, conversation ${options.conversation}` : ", all conversations"}. ${options.from === "start" ? "Retained history." : options.from === "now" ? "New activity only." : "Resuming after cursor."} ${options.follow ? "Press Ctrl+C to stop watching." : "Snapshot only."}`,
+                `Watching harness ${output.plain(target)}${options.conversation ? `, conversation ${options.conversation}${options.tree ? " and its ownership tree" : ""}` : ", all conversations"}. ${options.from === "start" ? "Retained history." : options.from === "now" ? "New activity only." : "Resuming after cursor."} ${options.follow ? "Press Ctrl+C to stop watching." : "Snapshot only."}`,
                 process.stderr,
               );
             for await (const item of subscription)
@@ -544,7 +555,7 @@ export async function run(
           }
         },
       ),
-    "  pid watch\n  pid watch -c 2\n  pid watch -h worker -c 2\n  pid watch -h worker --json\n  pid watch --from start --no-follow --json\n  pid watch --from <cursor>",
+    "  pid watch\n  pid watch -c 2\n  pid watch -h worker -c 2\n  pid watch -h worker -c 2 --tree --from start --json\n  pid watch -h worker --json\n  pid watch --from start --no-follow --json\n  pid watch --from <cursor>",
   );
   examples(
     conversationTarget(program.command("compact"))

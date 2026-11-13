@@ -1,6 +1,7 @@
 import type {
   Storage,
   ConversationId,
+  Cursor,
   EntryId,
 } from "@earendil-works/pi-durable";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
@@ -17,8 +18,53 @@ type Rule = { conversationId: number; max: number; extras: boolean };
 export async function visibility(
   storage: Storage,
   conversationId?: number,
+  tree = false,
 ): Promise<Rule[] | undefined> {
-  if (conversationId === undefined) return;
+  if (conversationId === undefined) {
+    if (tree)
+      throw new PidError(
+        "invalid_request",
+        "Tree watching requires a conversationId",
+      );
+    return;
+  }
+  if (tree) {
+    if (!(await storage.conversation(conversationId as ConversationId, context)))
+      throw new PidError(
+        "conversation_not_found",
+        "Conversation does not exist in this harness",
+      );
+    const rules: Rule[] = [
+      { conversationId, max: Number.MAX_SAFE_INTEGER, extras: true },
+    ];
+    const seen = new Set([conversationId]);
+    for (let index = 0; index < rules.length; index++) {
+      let cursor: Cursor | undefined;
+      do {
+        const page = await storage.scanConversations(
+          { ownerConversationId: rules[index]!.conversationId as ConversationId },
+          256,
+          cursor,
+          context,
+        );
+        for (const child of page.items) {
+          if (seen.has(child.id))
+            throw new PidError(
+              "history_corrupt",
+              "Conversation ownership contains a cycle",
+            );
+          seen.add(child.id);
+          rules.push({
+            conversationId: child.id,
+            max: Number.MAX_SAFE_INTEGER,
+            extras: true,
+          });
+        }
+        cursor = page.next;
+      } while (cursor !== undefined);
+    }
+    return rules;
+  }
   const rules: Rule[] = [];
   let current: number | undefined = conversationId;
   let max = Number.MAX_SAFE_INTEGER;
@@ -65,6 +111,7 @@ export async function historyPage(
   rules: Rule[] | undefined,
   after: Position,
   high: number,
+  tree = false,
 ): Promise<{ items: Activity[]; after: Position; exhausted: boolean }> {
   // Copy a bounded metadata page, then release every LMDB iterator before asynchronous SQLite or network work.
   const scans = (rules ?? [undefined]).map((rule) =>
@@ -132,8 +179,8 @@ export async function historyPage(
     }
     const activity: Activity = {
       ...data,
-      ...(conversationId === undefined ? {} : { conversationId }),
-      cursor: store.cursor(harness, conversationId, item.position),
+      ...(conversationId === undefined || tree ? {} : { conversationId }),
+      cursor: store.cursor(harness, conversationId, item.position, tree),
     };
     const size = Buffer.byteLength(JSON.stringify(activity));
     if (size > MAX_FRAME_BYTES - 16384)

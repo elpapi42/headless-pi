@@ -101,13 +101,15 @@ export class ActivityStore {
     harness: string,
     conversation: number | undefined,
     position: Position,
+    tree = false,
   ): string {
     return Buffer.from(
       JSON.stringify([
-        1,
+        tree ? 2 : 1,
         this.meta(harness).epoch,
         harness,
         conversation ?? null,
+        ...(tree ? [true] : []),
         ...position,
       ]),
     ).toString("base64url");
@@ -116,26 +118,31 @@ export class ActivityStore {
     harness: string,
     conversation: number | undefined,
     cursor: string,
+    tree = false,
   ): Position {
     try {
       if (!/^[A-Za-z0-9_-]+$/.test(cursor) || cursor.length > 2048)
         throw new Error();
       const value = JSON.parse(Buffer.from(cursor, "base64url").toString());
+      const offset = tree ? 5 : 4;
       if (
         !Array.isArray(value) ||
-        value.length !== 7 ||
-        value[0] !== 1 ||
+        value.length !== offset + 3 ||
+        value[0] !== (tree ? 2 : 1) ||
         value[1] !== this.meta(harness).epoch ||
         value[2] !== harness ||
         value[3] !== (conversation ?? null) ||
+        (tree && (conversation === undefined || value[4] !== true)) ||
         !value
-          .slice(4)
+          .slice(offset)
           .every(
             (part: unknown) => Number.isSafeInteger(part) && Number(part) >= 0,
           )
       )
         throw new Error();
-      const position: Position = [value[4], value[5], value[6]];
+      const position: Position = [
+        value[offset], value[offset + 1], value[offset + 2],
+      ];
       if (!this.items.get([harness, ...position])) throw new Error();
       return position;
     } catch {

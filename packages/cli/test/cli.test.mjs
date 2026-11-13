@@ -127,6 +127,8 @@ test("invalid arguments fail before connecting and use the requested output mode
     ["send", "hello", "-c", "1", "-c", "2"],
     ["send", "hello", "-c", "0"],
     ["watch", "worker", "-H", "another"],
+    ["watch", "--tree"],
+    ["watch", "-h", "worker", "--tree"],
     ["harness", "stop", "worker", "-H", "another"],
     ["harness", "start", "worker", "-H", "another"],
     ["conversation", "list", "worker", "-H", "another"],
@@ -182,6 +184,7 @@ test("contextual command help explains targets and preserves harness-wide watch"
     if (command[0] === "conversation" && command[1] === "configure")
       assert.ok(help.options.some((option) => option.flags === "-c, --conversation <id>"));
     if (command[0] === "watch") {
+      assert.ok(help.options.some((option) => option.flags === "--tree"));
       assert.match(help.options.find((option) => option.flags.includes("--conversation")).description, /all conversations/);
       assert.equal(help.options.find((option) => option.flags === "--from <now|start|cursor>").default,"now");
       assert.ok(!help.options.some((option) => option.flags.startsWith("--after")));

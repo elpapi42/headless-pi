@@ -86,6 +86,9 @@ test("human activity renders every type, preserves linkage, and blocks terminal 
 });
 
 test("human metadata keeps desired state, errors, pagination, and recovery guidance visible", () => {
+  const ownership = conversations({items: [{id: 43, parent: {conversationId: 7, at: 8}, owner: {conversationId: 42, taskId: 81}}]}, "worker");
+  assert.match(ownership, /FORKED FROM.*OWNED BY/);
+  assert.match(ownership, /7 at entry 8.*42 \(task 81\)/);
   const text = harnessList([
     {
       id: "abc123",

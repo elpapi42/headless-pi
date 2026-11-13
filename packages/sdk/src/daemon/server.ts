@@ -31,6 +31,7 @@ import { visibility, visible, historyPage } from "./history.js";
 type Watch = {
   harness: string;
   conversationId?: number;
+  tree: boolean;
   after: Position;
   high: number;
   follow: boolean;
@@ -72,7 +73,7 @@ const allowed: Record<Request["command"], readonly string[]> = {
     "whenIdle",
     "wait",
   ],
-  watch: ["ref", "conversationId", "subscriptionId", "from", "follow"],
+  watch: ["ref", "conversationId", "tree", "subscriptionId", "from", "follow"],
   "watch.next": ["subscriptionId"],
   unwatch: ["subscriptionId", "all"],
   compact: ["ref", "conversationId", "instructions", "wait"],
@@ -558,6 +559,12 @@ export class Server {
           );
       case "watch": {
         const harness = this.store.resolve(ref());
+        const tree = optionalBoolean(a.tree, "tree");
+        if (tree && a.conversationId === undefined)
+          throw new PidError(
+            "invalid_request",
+            "Tree watching requires a conversationId",
+          );
         const follow =
           a.follow === undefined ? true : optionalBoolean(a.follow, "follow");
         if (follow) this.reconciler.runtime(harness);
@@ -577,14 +584,14 @@ export class Server {
           128,
         );
         await this.reconciler.read(harness, async (runtime) => {
-          const rules = await visibility(runtime.storage, conversationId);
+          const rules = await visibility(runtime.storage, conversationId, tree);
           const high = this.store.history.meta(harness).high;
           const after =
             from === "start"
               ? ZERO
               : from === "now"
                 ? boundary(high)
-                : this.store.history.decode(harness, conversationId, from);
+                : this.store.history.decode(harness, conversationId, from, tree);
           if (
             from !== "now" &&
             from !== "start" &&
@@ -608,6 +615,7 @@ export class Server {
           peer.subscriptions.set(subscriptionId, {
             harness,
             conversationId,
+            tree,
             after,
             high,
             follow,
@@ -638,8 +646,12 @@ export class Server {
         watch.reading = true;
         watch.notified = false;
         try {
-          const page = await this.reconciler.read(watch.harness, (runtime) =>
-            historyPage(
+          const page = await this.reconciler.read(watch.harness, async (runtime) => {
+            // Ownership is persisted independently of task liveness. Refresh before every
+            // page so even children created and finished between reads are included.
+            if (watch.tree)
+              watch.rules = await visibility(runtime.storage, watch.conversationId, true);
+            return historyPage(
               runtime.storage,
               this.store.history,
               watch.harness,
@@ -647,8 +659,9 @@ export class Server {
               watch.rules,
               watch.after,
               watch.high,
-            ),
-          );
+              watch.tree,
+            );
+          });
           watch.after = page.after;
           const done = page.exhausted && !watch.follow;
           if (done) peer.subscriptions.delete(subscriptionId);

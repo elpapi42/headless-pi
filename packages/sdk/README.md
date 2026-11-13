@@ -78,7 +78,7 @@ All three operations share the bootstrap lock. Stop and restart reject unsupport
 | `conversations.configure(ref, conversationId, { extensions? })` | Replace the extension policy, or clear it with `null`. Returns the conversation summary. |
 | `conversations.list(ref, { limit?, cursor? }?)` | `{ items, next? }`, including stopped harnesses. Default page size 50, maximum 500. |
 | `send(ref, conversationId, message, options?)` | `{ submissionId, requestId, settlement? }`. |
-| `watch(ref, { conversationId?, from?, follow? }?)` | Acknowledged async iterable with `close()`. |
+| `watch(ref, { conversationId?, tree?, from?, follow? }?)` | Acknowledged async iterable with `close()`. Tree mode requires a conversation ID. |
 | `compact(ref, conversationId, { instructions?, wait? }?)` | `{ taskId, outcome?, settlement? }`. |
 | `abort(ref, conversationId, { background? }?)` | Abort native work, optionally including background tasks. |
 | `auth.login(provider, interaction)` | Native authentication, returning `{ provider, type }`. |
@@ -124,6 +124,18 @@ Parts are complete native commits, not tokens. Redacted thinking and provider si
 
 `watch` defaults to `{ from: "now", follow: true }`. Set `from: "start"` for all retained activity, or `from: cursor` to resume strictly after a processed activity. Set `follow: false` for a finite snapshot fixed when the subscription attaches. Historical and new activity use the same shape and ordering.
 
+Set `tree: true` with a `conversationId` to include the root and all recursively owned conversations. This includes background collaborators and descendants created during replay or live following, even if their creating tasks finish before the next read. Ownership is distinct from fork ancestry. Tree streams preserve each activity's source `conversationId` and do not duplicate inherited fork transcripts or include unrelated forks. A finite snapshot still excludes activity committed after attachment.
+
+```ts
+const tree = await client.watch("worker", {
+  conversationId: 42,
+  tree: true,
+  from: lastTreeCursor ?? "start",
+});
+```
+
+Conversation summaries expose optional `owner: { conversationId, taskId }` through existing metadata operations. Ownerless conversations omit it. The existing `parent` field remains the fork source. These fields are available in stopped-harness listings without loading extensions.
+
 Save the cursor after processing each activity. Transport loss ends the subscription explicitly. Reconnect with the last saved cursor. Closing a listener leaves accepted work running.
 
 ```ts
@@ -139,6 +151,8 @@ for await (const activity of stream) {
 ```
 
 Cursors identify a native commit, record, and activity offset. They remain valid across daemon and harness restarts. They belong to one harness and conversation filter. A foreign, malformed, or unavailable cursor returns `invalid_cursor`. Treat cursors as opaque. They are continuation positions, not authorization tokens or exactly-once delivery receipts. Harness-wide streams include each source entry once. Conversation streams include inherited fork entries through the native cutoff and label them with the selected conversation ID. Supplemental operational activity stays on its original conversation. Compaction does not erase old entries from replay.
+
+Tree cursors belong to the selected harness, root conversation, and tree mode. They cannot resume a single-conversation or harness-wide stream, and existing cursors cannot resume a tree stream. Existing version-1 cursor behavior is unchanged; tree cursors use a separate version-2 encoding. The updated daemon must support the `tree` option.
 
 Durable SQLite retains transcript content. LMDB holds ordered entry references and supplemental nested-tool/error payloads. Capture runs without watchers. Supplemental payloads first share their source transaction in a private Durable outbox document, then enter LMDB. Recovery drains pending documents and indexes missing entries before serving history. Retiring an outbox clears its payload but leaves small native document metadata. Existing transcripts are available after upgrade; previously transient supplemental activity cannot be reconstructed.
 

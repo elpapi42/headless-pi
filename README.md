@@ -120,6 +120,8 @@ Both add/remove flags are repeatable. Each update replaces the previous policy. 
 
 Watch emits complete committed `thinking`, `assistant_message`, `user_message`, `image`, `tool_call`, `tool_result`, and `error` objects. Each activity includes an opaque cursor. The default watches new activity. `pid watch --from start` replays retained history and follows new activity. `--from <cursor>` resumes after a processed activity. `--no-follow` reads a finite snapshot, including stopped harnesses. `--json` emits JSONL. Readers pull bounded pages. Transport loss ends the stream explicitly; clients can resume with their last cursor. There is no token feed.
 
+`pid watch -h worker -c 42 --tree` includes the root and its whole ownership tree, including new background descendants. The SDK equivalent is `client.watch("worker", { conversationId: 42, tree: true })`. Activity keeps its source conversation ID. Tree mode requires a root and uses its own scoped cursors; existing watch modes remain unchanged. Conversation listings expose native ownership separately from fork ancestry.
+
 Durable SQLite holds transcript content. LMDB indexes native entry references and retains nested-tool/error activity that native execution can discard. Capture works without watchers. A transactional outbox protects supplemental capture across process crashes. History survives stop/start and daemon restart until harness destruction. Existing transcripts can be replayed after upgrade; old transient extras cannot be recovered. See the [SDK activity contract](packages/sdk/README.md#activity) for cursor, fork, and recovery details.
 
 ## Storage and service operations

@@ -261,6 +261,14 @@ export class Runtime {
             },
           }
         : {}),
+      ...(record.owner
+        ? {
+            owner: {
+              conversationId: record.owner.conversationId,
+              taskId: record.owner.taskId,
+            },
+          }
+        : {}),
     };
   }
   async conversation(id: number): Promise<Conversation> {

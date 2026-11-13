@@ -34,6 +34,11 @@ export type ConversationSummary = {
     conversationId: number;
     at: number;
   };
+  /** Native execution ownership, separate from fork ancestry. */
+  owner?: {
+    conversationId: number;
+    taskId: number;
+  };
 };
 export type ConversationPage = {
   items: ConversationSummary[];
@@ -137,6 +142,8 @@ export type ActivityData =
 export type Activity = ActivityData & { cursor: string };
 export type WatchOptions = {
   conversationId?: number;
+  /** Include the selected conversation's recursively owned descendants. Requires conversationId. */
+  tree?: boolean;
   /** "now" (default), "start", or an opaque cursor to resume strictly after its activity. */
   from?: string;
   follow?: boolean;

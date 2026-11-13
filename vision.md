@@ -238,6 +238,7 @@ type ConversationSummary = {
   id: number;
   model?: string; // provider/model, omitted if native configuration has no model.
   parent?: { conversationId: number; at: number };
+  owner?: { conversationId: number; taskId: number };
 };
 
 type ConversationPage = {
@@ -246,6 +247,8 @@ type ConversationPage = {
 };
 
 Pagination reuses native conversation scanning. It lists metadata without loading or returning transcripts or replaying activities. No separate conversation metadata index is added. Activity replay uses separate LMDB indexes.
+
+"owner" exposes native execution ownership and is omitted for ownerless conversations. Its conversation and task IDs remain available after the creating task finishes. "parent" remains fork ancestry; a conversation can have both fields. Ownership is read from Durable's existing records without a new index or migration.
 
 For a running harness, the daemon reads through its existing runtime. For a stopped harness, it uses non-executing native read-only access to the existing database, then closes that reader. Listing does not resume tasks or change the desired state. Reads are coordinated with lifecycle work, and a destroying harness rejects listing. A missing or unreadable database returns an explicit error instead of creating replacement storage.
 
@@ -271,9 +274,11 @@ Without "--wait", return the durable submission ID. With it, wait for settlement
 
 Activity streaming
 
-pid watch [-h <harness>] [-c <conversation>] [--from <now|start|cursor>] [--no-follow]
+pid watch [-h <harness>] [-c <conversation>] [--tree] [--from <now|start|cursor>] [--no-follow]
 
 Stream normalized committed agent activity from all conversations in the harness, including conversations created by extensions. The optional flag filters one conversation. The SDK exposes the same stream as an async iterable. The CLI renders readable, labeled activity by default. With "--json", it writes exactly one unchanged JSON activity object per stdout line. Human rendering removes terminal control sequences and describes images without printing their base64 data. The activity contract is the same in both modes.
+
+"--tree" requires an explicit "-c, --conversation" and includes that conversation plus all transitively owned conversations, including background collaborators and descendants created while watching. The SDK accepts "tree: true" with "conversationId". Membership follows persisted ownership, not task liveness or fork ancestry, and is refreshed before each history page. A tree stream emits each source activity once with its actual conversation ID. It does not add virtual inherited fork transcripts; a fork or its ancestor contributes its own activity only when ownership places it in the tree. Finite snapshots retain their attachment cutoff even if later descendants appear. Missing roots and invalid options fail explicitly.
 
 Capture at the native Storage commit boundary for messages, thinking, images, tool intents, and tool results. Observe creations inside the runtime as well as SDK-created conversations. Native committed failure state supplies execution-error activities. Internal snapshots establish the adapter's baseline and are not sent to clients. Prompt documents, registry snapshots, daemon logs, and transport notifications are not agent activity. The MVP does not stream tokens or partial message updates.
 
@@ -307,6 +312,8 @@ The SDK accepts one string: "from: now" (default), "from: start", or "from: curs
 
 Each opaque cursor encodes a format version, harness history epoch, harness/filter scope, and the native commit/record/offset position. Resume is strictly after that activity, including within a multi-part entry. A foreign, malformed, deleted, or invisible position returns "invalid_cursor". Cursors survive restart and support client-managed deduplication; they do not promise exactly-once processing. All entry-derived activities carry "entryId". Nested activity has no fabricated entry ID; "callId" links each result to its call.
 
+Tree cursors additionally identify tree mode and the selected root. They cannot be exchanged with single-conversation or harness-wide cursors, or with a different tree root. Existing version-1 cursors remain valid for existing scopes; tree streams use version-2 cursors. This does not change activity payloads or the private transport version. Tree requests require an updated daemon.
+
 Harness-wide history includes each source entry once. A filtered fork includes the ancestor transcript through each native fork cutoff, with the selected conversation ID, followed by its own activity. Supplemental operational activity belongs only to its original conversation. Compaction preserves historical replay. Entries and extras are ordered by commit sequence, record ID, and activity offset.
 
 The private version-3 protocol uses acknowledged subscriptions, bounded page requests, and coalesced readiness notifications. Readers pull at most 32 activities per page, normally within 1 MiB, allowing one larger activity within the 32 MiB transport limit. Slow readers retain a position instead of an unbounded memory queue. A disconnected stream ends explicitly; callers reconnect with their last processed cursor. CLI JSON output stays JSONL. The web client loads history on selection and resumes after its last rendered cursor. The SDK, daemon, CLI, and web process must be upgraded together.
@@ -339,7 +346,7 @@ pid daemon start --state-dir /custom/location
 
 Only daemon startup accepts the state location. Every other command and SDK client connects to the fixed per-user daemon endpoint.
 
-By default, list commands show readable tables, lifecycle commands show short results, watch shows labeled live activity, and errors include corrective guidance. Harness tables show desired and observed state. Conversation lists show model, fork metadata, and pagination instructions. Send remains non-blocking unless "--wait" is set; its result describes submission settlement, while watch displays agent replies.
+By default, list commands show readable tables, lifecycle commands show short results, watch shows labeled live activity, and errors include corrective guidance. Harness tables show desired and observed state. Conversation lists show model, fork ancestry, execution ownership, and pagination instructions. Send remains non-blocking unless "--wait" is set; its result describes submission settlement, while watch displays agent replies.
 
 With "--json", ordinary commands retain one JSON result on stdout: a resource, array, or operation receipt. No success envelope or human text is added. "watch --json" writes JSONL activity only. Errors and diagnostics are JSON objects on stderr, one per line. An error contains at least "error: { code, message }" and exits nonzero. Help returns structured command metadata, and version returns "{ version }". Authentication keeps stdout reserved for its final JSON result and uses structured stderr prompts with stdin answers. Existing scripts must add "--json" to preserve their previous output behavior.
 
@@ -373,7 +380,7 @@ The SDK and CLI are independently distributed packages, configured locally as "@
 | "conversations.configure(ref, conversationId, options)" | Optional "extensions" replaces the add/remove policy, "null" clears it, and omission preserves it. Returns the conversation summary. |
 | "conversations.list(ref, options?)" | Optional "limit" and "cursor"; returns "items" and optional "next". |
 | "send(ref, conversationId, message, options?)" | Optional "requestId", "whenBusy", "whenIdle", and "wait", matching CLI delivery semantics. |
-| "watch(ref, options?)" | Optional "conversationId", "from", and "follow". Resolves after subscription acknowledgment to an "AsyncIterable<Activity>" with "close()". |
+| "watch(ref, options?)" | Optional "conversationId", "tree", "from", and "follow". Tree mode requires a conversation ID. Resolves after subscription acknowledgment to an "AsyncIterable<Activity>" with "close()". |
 | "compact(ref, conversationId, options?)" | Optional "instructions" and "wait". |
 | "abort(ref, conversationId, options?)" | Optional "background" includes background tasks in the abort. |
 | "auth.login(provider, interaction)" | Interaction callbacks handle authorization URLs and input requests before the final result. |

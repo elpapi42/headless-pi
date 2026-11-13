@@ -25,6 +25,8 @@ pid send 'Inspect this project' --wait
 
 Send is non-blocking by default. `--wait` reports native submission settlement. Watch shows agent replies, thinking, tool calls, results, and image descriptions. It does not stream tokens. Use `--from start` for retained history or `--from <cursor>` to resume. Add `--no-follow` for a finite snapshot, including stopped harnesses. Ctrl+C closes only the watch listener and leaves accepted work running.
 
+Use `pid watch -h worker -c 42 --tree` to include conversation 42 and all recursively owned descendants. `--tree` requires `-c` and includes descendants created while watching. Each activity keeps its source conversation ID. Ownership is separate from fork ancestry, so unrelated forks are excluded and inherited transcripts are not duplicated. Tree mode supports history, finite snapshots, and resume, with cursors scoped to its root and tree mode. An updated daemon is required.
+
 ## Commands and help
 
 ```text
@@ -40,7 +42,7 @@ pid conversation create [-h <harness>] --fork <conversation> [--at <entry>] [--m
 pid conversation configure [-h <harness>] [-c <conversation>] [--add-extension <name>] [--remove-extension <name>] [--inherit-extensions]
 pid conversation list [-h <harness>] [--limit <n>] [--cursor <token>]
 pid send <message> [-h <harness>] [-c <conversation>] [--when-busy <follow-up|steer|reject>] [--when-idle <run|reject>] [--request-id <id>] [--wait]
-pid watch [-h <harness>] [-c <conversation>] [--from <now|start|cursor>] [--no-follow]
+pid watch [-h <harness>] [-c <conversation>] [--tree] [--from <now|start|cursor>] [--no-follow]
 pid compact [-h <harness>] [-c <conversation>] [--instructions <text>] [--wait]
 pid abort [-h <harness>] [-c <conversation>] [--background]
 pid auth login <provider>
@@ -68,7 +70,7 @@ The two creation forms are one command, for 15 operations. Every command accepts
 
 Harness references use a six-character ID or unique name. Start also accepts a directory relative to the caller. Start is idempotent. Stop preserves data. Destroy deletes managed execution data and preserves the project and shared credentials. Harness tables show desired and observed state, plus recovery errors when present.
 
-Models belong to conversations. Forks inherit their model unless overridden. Conversation, entry, task, and submission IDs are positive integers scoped to the harness. `--at` requires `--fork`. Conversation tables show model and fork metadata, with a next-page command when more results exist.
+Models belong to conversations. Forks inherit their model unless overridden. Conversation, entry, task, and submission IDs are positive integers scoped to the harness. `--at` requires `--fork`. Conversation tables show model, fork metadata, and an `OWNED BY` column with the owner conversation and task, with a next-page command when more results exist. JSON summaries include optional `owner: { conversationId, taskId }`, independently of fork `parent` metadata.
 
 ## Conversation extensions
 

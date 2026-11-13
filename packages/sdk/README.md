@@ -55,8 +55,9 @@ try {
 | `harnesses.list()` | All declared harnesses, observed states, and errors. |
 | `harnesses.stop(ref)` | Persist stopped intent, close runtime, preserve data. |
 | `harnesses.destroy(ref)` | Persist absent intent, delete managed data, unregister after cleanup. |
-| `conversations.create(ref, { model })` | New conversation with `provider/model`. |
-| `conversations.create(ref, { fork, at?, model? })` | Native fork, latest entry by default, inherited model unless overridden. |
+| `conversations.create(ref, { model, extensions? })` | New conversation with `provider/model` and optional add/remove policy. |
+| `conversations.create(ref, { fork, at?, model?, extensions? })` | Native fork, latest entry by default. Inherits model and extension policy unless overridden. |
+| `conversations.configure(ref, conversationId, { extensions? })` | Replace the extension policy, or clear it with `null`. Returns the conversation summary. |
 | `conversations.list(ref, { limit?, cursor? }?)` | `{ items, next? }`, including stopped harnesses. Default page size 50, maximum 500. |
 | `send(ref, conversationId, message, options?)` | `{ submissionId, requestId, settlement? }`. |
 | `watch(ref, { conversationId?, from?, follow? }?)` | Acknowledged async iterable with `close()`. |
@@ -130,5 +131,42 @@ Extensions load from `<cwd>/.pid/extensions/` as native Durable default exports,
 Entry-point paths are sorted and deduplicated by real path, including symlinks. Invalid manifests, missing declared files, and load failures prevent harness startup with the affected path. Users place extensions in the folder and install their dependencies themselves. PID never downloads, clones, updates, or installs extension packages. Pi coding-agent factory exports require adaptation to Durable.
 
 Native package imports from within the project share the SDK's pinned runtime. External symlink targets use normal Node resolution and need their own dependencies. Restart the daemon after extension edits. All harnesses share the daemon process and its failure boundary.
+
+## Extension selection
+
+Set harness defaults in `<cwd>/.pid/config.json`, using registered extension names rather than folder names:
+
+```json
+{
+  "defaultExtensions": ["system-prompt", "workspace-agents", "skills", "codemode", "coding-tools"]
+}
+```
+
+A missing file or omitted setting enables all installed extensions. An empty array enables none by default. The list controls extension order, including prompt section order. The file accepts only `defaultExtensions`. Invalid configuration and unknown default names fail startup with the config path. Restart the daemon after editing the file. Stopped metadata and history reads ignore this file and do not load extensions.
+
+Conversations inherit defaults with optional additions and removals. Additions append, duplicates disappear, and removal wins when a name appears in both lists. Exact conversation extension arrays are rejected. Unknown names return `unknown_extension` before creating or changing a conversation.
+
+```ts
+const conversation = await client.conversations.create("worker", {
+  model: "provider/model",
+  extensions: { add: ["interactions"], remove: ["skills"] },
+});
+
+// Replace the entire policy. The previous removal of skills no longer applies.
+await client.conversations.configure("worker", conversation.id, {
+  extensions: { add: ["interactions"] },
+});
+
+// Clear the policy and inherit unmodified defaults.
+await client.conversations.configure("worker", conversation.id, {
+  extensions: null,
+});
+```
+
+These examples require the named extensions to be installed. Creation with no policy inherits defaults. A fork instead inherits its parent's policy at the fork point, unless given a replacement. Configuration with an omitted `extensions` field preserves the current policy. An empty object selects unmodified defaults.
+
+Pi Durable persists policies in its native conversation agent documents. Existing policies apply to changed defaults after reopening. No LMDB schema change is required. Configuration requires a running harness and does not restart it or cancel work already running. Selection takes effect at native configuration boundaries.
+
+All discovered modules are imported at startup, even when omitted from defaults. Selection controls tools, prompt sections, and hooks for each conversation. It does not isolate module side effects or remove globally registered native tasks.
 
 Stopped metadata reads pause execution but require a writable SQLite connection for Pi Durable 1.5.2 initialization bookkeeping. No tasks resume during those reads.

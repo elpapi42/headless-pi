@@ -96,6 +96,9 @@ try {
   });
   const project = join(directory, "project");
   await mkdir(project);
+  await mkdir(join(project, ".pid", "extensions"), {recursive: true});
+  await writeFile(join(project, ".pid", "config.json"), JSON.stringify({defaultExtensions: []}));
+  await writeFile(join(project, ".pid", "extensions", "optional.mjs"), 'export default {name:"optional"};');
   const consumer = join(sdkProject, "consumer.mjs");
   await writeFile(
     consumer,
@@ -111,7 +114,9 @@ try {
   const info=await startDaemon({stateDir:${JSON.stringify(join(directory, "state"))},timeoutMs:5000});
   assert.equal(info.stateDir,${JSON.stringify(join(directory, "state"))});
   const harness=await client.harnesses.start(${JSON.stringify(project)},{name:"packed"});
-  const conversation=await client.conversations.create(harness.id,{model:"openai/gpt-4.1-nano"});
+  const conversation=await client.conversations.create(harness.id,{model:"openai/gpt-4.1-nano",extensions:{add:["optional"]}});
+  assert.equal((await client.conversations.configure("packed",conversation.id,{extensions:{remove:["optional"]}})).id,conversation.id);
+  await client.conversations.configure("packed",conversation.id,{extensions:null});
   const watch=await client.watch(harness.id); await watch.close();
   assert.equal((await client.conversations.list("packed")).items[0].id,conversation.id);
   await client.harnesses.stop("packed");
@@ -136,6 +141,12 @@ try {
     `
 import {connect, type Activity, type WatchOptions} from "@elpapi42/pid-sdk";
 const client=await connect();
+await client.conversations.create("packed",{model:"provider/model",extensions:{add:["optional"],remove:[]}});
+await client.conversations.configure("packed",1,{extensions:null});
+// @ts-expect-error Exact extension selections are not supported.
+await client.conversations.create("packed",{model:"provider/model",extensions:["optional"]});
+// @ts-expect-error Exact extension selections are not supported.
+await client.conversations.configure("packed",1,{extensions:["optional"]});
 const options:WatchOptions={from:"opaque-cursor",follow:false};
 // @ts-expect-error Cursor positions use strings.
 const invalidOptions:WatchOptions={from:{after:"opaque-cursor"}};
@@ -191,6 +202,11 @@ await client.close();
   const listed = await execute(pid, ["harness", "list", "--json"], { env });
   assert.equal(JSON.parse(listed.stdout)[0].id, sdkProof.harnessId);
   assert.equal(listed.stderr, "");
+  await execute(pid, ["harness", "start", "packed"], {env});
+  const configured = await execute(pid, ["conversation", "configure", "-h", "packed", "-c", String(sdkProof.conversationId), "--add-extension", "optional", "--json"], {env});
+  assert.equal(JSON.parse(configured.stdout).id, sdkProof.conversationId);
+  await execute(pid, ["conversation", "configure", "-h", "packed", "-c", String(sdkProof.conversationId), "--inherit-extensions"], {env});
+  await execute(pid, ["harness", "stop", "packed"], {env});
   const conversations = await execute(
     pid,
     ["conversation", "list", "-h", "packed", "--json"],

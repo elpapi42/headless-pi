@@ -112,7 +112,7 @@ Each harness:
 - Uses pi-ai for provider configuration and authentication.
 - Recovers unfinished tasks through Pi Durable's persistence mechanisms.
 
-The "<cwd>/.pid/" directory is reserved for project-local PID files. It is separate from the daemon's state directory, which defaults to "~/.pid/". Only extension loading from ".pid/extensions/" is in the initial scope. Built-in system prompt and skills loading may use this reserved directory in the future, but are out of scope for MVP.
+The "<cwd>/.pid/" directory is reserved for project-local PID files. It is separate from the daemon's state directory, which defaults to "~/.pid/". Extension loading from ".pid/extensions/" and extension defaults in ".pid/config.json" are supported. Built-in system prompt and skills loading remain out of scope.
 
 No built-in system prompt, skills loader, or "AGENTS.md" loader is required.
 
@@ -123,6 +123,24 @@ Extension discovery supports direct files and immediate folders inside ".pid/ext
 Sort entry-point paths and deduplicate by real path so symlink aliases load once. Invalid manifests, missing declared entry files, import failures, and invalid exports prevent harness startup and identify the affected path. A missing extension directory selects no extensions. Users place or clone extension files and folders themselves and install their dependencies themselves. PID does not download, clone, update, or install extension packages.
 
 Each entry point default-exports one native Durable extension or an array. Normal Pi coding-agent factory exports require adaptation to Durable. TypeScript uses Node-supported erasable syntax. Native "@earendil-works/*" imports from inside the project resolve through the installed SDK's pinned runtime packages, including in projects without an npm installation. Other dependencies use normal Node resolution. Symlink targets outside the project use normal Node resolution for all imports and need their own dependencies. Extension code changes require a daemon restart because Node caches imports.
+
+Extension defaults and conversation selection
+
+Each running harness reads "<cwd>/.pid/config.json" at startup:
+
+```json
+{
+  "defaultExtensions": ["system-prompt", "workspace-agents", "skills", "codemode", "coding-tools"]
+}
+```
+
+Names identify registered extensions, not folders. A missing file or omitted "defaultExtensions" enables all installed extensions in discovery/registration order. An empty array enables none by default. An explicit list determines default order. Invalid JSON, unsupported settings, invalid names, and unknown default extension names prevent startup with the configuration path in the error. Editing this file requires a daemon restart. Stopped metadata and history reads do not load extensions or read this file.
+
+Conversations support only "extensions: { add?: string[]; remove?: string[] }". They always derive selection from harness defaults. Additions append in supplied order, duplicates disappear, and removal wins if a name appears in both lists. Unknown names are rejected before creating or changing a conversation. Exact conversation extension lists are not supported by PID's SDK or CLI.
+
+Pi Durable persists the policy in its native per-conversation agent document, without a new LMDB schema. An omitted policy on a new conversation inherits defaults. Forks inherit the parent policy at the fork point unless an explicit policy replaces it. Existing conversations follow later harness-default changes through their stored add/remove policies. Configuration updates replace the complete previous policy; they do not accumulate edits. "extensions: null" clears an existing policy, while omission leaves it unchanged. An empty object also selects unmodified defaults.
+
+All discovered modules are imported at harness startup, including extensions omitted from defaults. Selection controls per-conversation tools, prompt sections, and hooks; it does not isolate module side effects or remove globally registered native task definitions. Conversation selection changes need no daemon restart and use native configuration boundaries. They do not cancel already running work.
 
 Lifecycle
 
@@ -164,7 +182,7 @@ An omitted harness matches the canonical current directory exactly against regis
 
 "harness start" with no target starts the current directory. Its positional target accepts a path, ID, or name. "harness stop" and "harness destroy" accept a positional ID or name, or infer the harness from the current directory when omitted. None of these three commands accepts "-h" or "--harness".
 
-For "send", "compact", and "abort", an omitted conversation selects only when the resolved harness has exactly one stored conversation. Read at most two conversation records, following pagination as needed. Do not choose the latest or active conversation, create a conversation implicitly, or start a stopped harness implicitly.
+For "send", "compact", "abort", and "conversation configure", an omitted conversation selects only when the resolved harness has exactly one stored conversation. Read at most two conversation records, following pagination as needed. Do not choose the latest or active conversation, create a conversation implicitly, or start a stopped harness implicitly.
 
 Missing or ambiguous context returns an actionable error with candidate IDs/names and an explicit command example. Machine codes are "harness_context_missing", "harness_ambiguous", "conversation_context_missing", and "conversation_ambiguous". Details include the relevant directory or harness, candidates, and example. Conversation candidates are limited to two IDs, with "more: true" when another page exists. Human receipts identify resolved targets. "watch" remains harness-wide unless filtered. Harness listing, daemon commands, and authentication stay global.
 
@@ -192,6 +210,13 @@ pid conversation create [-h <harness>] --fork <conversation> [--model <provider/
 pid conversation create [-h <harness>] --fork <conversation> --at <entry> [--model <provider/model>]
 
 pid conversation list [-h <harness>] [--limit <n>] [--cursor <token>]
+
+Creation also accepts repeatable "--add-extension <name>" and "--remove-extension <name>" flags, including when forking.
+
+pid conversation configure [-h <harness>] [-c <conversation>] [--add-extension <name>] [--remove-extension <name>]
+pid conversation configure [-h <harness>] [-c <conversation>] --inherit-extensions
+
+"--inherit-extensions" cannot combine with additions or removals. Configuration without extension flags preserves the current policy. The command returns the conversation summary and requires a running harness. No positional conversation target, "--extensions" flag, or exact-list mode is supported.
 
 Models are configured per conversation. A new conversation receives its model through the SDK creation options or CLI "--model" flag. Pi Durable persists that model in its native per-conversation agent configuration in the harness's SQLite database. LMDB contains no model or conversation records.
 
@@ -336,7 +361,8 @@ The SDK and CLI are independently distributed packages, configured locally as "@
 | "harnesses.list()" | Returns desired harness configuration and observed state from the daemon. |
 | "harnesses.stop(ref)" | Declares the harness stopped and waits for convergence. |
 | "harnesses.destroy(ref)" | Declares the harness absent and waits for cleanup. |
-| "conversations.create(ref, options)" | A model for a new conversation, or "fork" with optional "at" and model override. |
+| "conversations.create(ref, options)" | A model for a new conversation, or "fork" with optional "at" and model override. Optional "extensions" supplies an add/remove policy. |
+| "conversations.configure(ref, conversationId, options)" | Optional "extensions" replaces the add/remove policy, "null" clears it, and omission preserves it. Returns the conversation summary. |
 | "conversations.list(ref, options?)" | Optional "limit" and "cursor"; returns "items" and optional "next". |
 | "send(ref, conversationId, message, options?)" | Optional "requestId", "whenBusy", "whenIdle", and "wait", matching CLI delivery semantics. |
 | "watch(ref, options?)" | Optional "conversationId", "from", and "follow". Resolves after subscription acknowledgment to an "AsyncIterable<Activity>" with "close()". |
@@ -394,7 +420,7 @@ Gateways communicate exclusively through the SDK. They do not embed Pi Durable o
 - HTTP or WebSocket APIs.
 - Built-in third-party gateways.
 - Production web or graphical interfaces. A disposable, local-only SDK playground may support development and testing.
-- Built-in agent configuration framework.
+- Built-in agent configuration beyond harness extension defaults and conversation add/remove selection.
 - Automatic skills, system-prompt, or "AGENTS.md" loading.
 - Global extensions or agent profiles.
 - Custom provider implementations.

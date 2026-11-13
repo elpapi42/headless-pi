@@ -10,6 +10,7 @@ import { connect, startDaemon, PidError } from "@elpapi42/pid-sdk";
 import type {
   Client,
   ConversationOptions,
+  ExtensionSelection,
   ErrorInfo,
   SendOptions,
 } from "@elpapi42/pid-sdk";
@@ -61,6 +62,41 @@ function conversationTarget(
         explicitTarget(previous, positive(value), "conversation")!,
     ),
   );
+}
+type ExtensionOptions = {
+  addExtension?: string[];
+  removeExtension?: string[];
+  inheritExtensions?: boolean;
+};
+function extensionName(value: string, previous: string[] = []): string[] {
+  if (!value.trim() || value.includes("\0") || value.length > 1024)
+    throw new InvalidArgumentError("Expected a nonempty extension name.");
+  return [...previous, value];
+}
+function extensionOptions(command: Command): Command {
+  return command
+    .option(
+      "--add-extension <name>",
+      "Add to harness defaults (repeatable; replaces previous conversation policy)",
+      extensionName,
+    )
+    .option(
+      "--remove-extension <name>",
+      "Remove from harness defaults (repeatable; replaces previous conversation policy)",
+      extensionName,
+    );
+}
+function extensionEdits(
+  options: ExtensionOptions,
+): ExtensionSelection | undefined {
+  if (options.addExtension === undefined && options.removeExtension === undefined)
+    return;
+  return {
+    ...(options.addExtension === undefined ? {} : { add: options.addExtension }),
+    ...(options.removeExtension === undefined
+      ? {}
+      : { remove: options.removeExtension }),
+  };
 }
 function commandPath(command: Command): string {
   return command.parent
@@ -259,10 +295,10 @@ export async function run(
 
   const conversation = group(
     "conversation",
-    "Create, fork, or list conversations",
+    "Create, fork, configure, or list conversations",
   );
   examples(
-    harnessTarget(conversation.command("create"))
+    extensionOptions(harnessTarget(conversation.command("create")))
       .description(
         "Create a conversation with a model, or fork an existing conversation and inherit its model.",
       )
@@ -283,7 +319,7 @@ export async function run(
       )
       .action(
         async (
-          options: TargetOptions & {
+          options: TargetOptions & ExtensionOptions & {
             model?: string;
             fork?: number;
             at?: number;
@@ -300,6 +336,7 @@ export async function run(
             options.fork === undefined
               ? { model: options.model! }
               : { fork: options.fork, at: options.at, model: options.model };
+          creation.extensions = extensionEdits(options);
           const api = await connected();
           const target = await resolveHarness(
             api,
@@ -313,7 +350,42 @@ export async function run(
           );
         },
       ),
-    "  pid conversation create --model openai/gpt-6-luna\n  pid conversation create -h worker --model openai/gpt-6-luna\n  pid conversation create --fork 2\n  pid conversation create -h worker --fork 2 --at 8",
+    "  pid conversation create --model openai/gpt-6-luna\n  pid conversation create -h worker --model openai/gpt-6-luna --add-extension interactions\n  pid conversation create --fork 2\n  pid conversation create -h worker --fork 2 --at 8 --remove-extension skills",
+  );
+  examples(
+    extensionOptions(conversationTarget(conversation.command("configure")))
+      .description(
+        "Replace a conversation's extension policy. With no extension flags, keep the current policy.",
+      )
+      .addOption(
+        new Option(
+          "--inherit-extensions",
+          "Clear the conversation policy and inherit harness defaults",
+        ).conflicts(["addExtension", "removeExtension"]),
+      )
+      .action(async (options: TargetOptions & ExtensionOptions) => {
+        const api = await connected();
+        const ref = await resolveHarness(
+          api, options.harness, "conversation configure",
+        );
+        const id = await resolveConversation(
+          api, ref, options.conversation, "conversation configure",
+        );
+        const extensions = options.inheritExtensions ? null : extensionEdits(options);
+        const item = await api.conversations.configure(ref, id, { extensions });
+        const added = extensions?.add?.map(output.plain).join(", ");
+        const removed = extensions?.remove?.map(output.plain).join(", ");
+        const detail = extensions === undefined
+          ? "Extension policy unchanged."
+          : extensions === null
+            ? "Extensions: inherit harness defaults."
+            : `Extensions: harness defaults${added ? ` + ${added}` : ""}${removed ? ` - ${removed}` : ""}.`;
+        await report(
+          item,
+          `Conversation ${id} configured on harness ${output.plain(ref)}.\n${detail}`,
+        );
+      }),
+    "  pid conversation configure --add-extension interactions\n  pid conversation configure -h worker -c 2 --add-extension interactions --remove-extension skills\n  pid conversation configure -h worker -c 2 --inherit-extensions",
   );
   examples(
     harnessTarget(conversation.command("list"))

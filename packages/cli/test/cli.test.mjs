@@ -60,7 +60,7 @@ test("help and version support JSON with either flag order and every command acc
     const result = await exec(process.execPath, [cli, ...args], { env });
     const help = JSON.parse(result.stdout);
     assert.equal(help.command, "pid");
-    assert.equal(help.commands.length, 12);
+    assert.equal(help.commands.length, 13);
     assert.equal(result.stderr, "");
   }
   for (const args of [
@@ -79,6 +79,7 @@ test("help and version support JSON with either flag order and every command acc
     ["harness", "stop"],
     ["harness", "destroy"],
     ["conversation", "create"],
+    ["conversation", "configure"],
     ["conversation", "list"],
     ["send"],
     ["watch"],
@@ -108,6 +109,12 @@ test("invalid arguments fail before connecting and use the requested output mode
     ["send", "worker", "1", "hello", "--when-busy", "invalid"],
     ["conversation", "list", "worker", "--limit", "0"],
     ["harness", "create"],
+    ["conversation", "create", "--model", "p/m", "--extensions", "alpha"],
+    ["conversation", "create", "--model", "p/m", "--inherit-extensions"],
+    ["conversation", "create", "--model", "p/m", "--add-extension", ""],
+    ["conversation", "configure", "--extensions", "alpha"],
+    ["conversation", "configure", "--inherit-extensions", "--add-extension", "alpha"],
+    ["conversation", "configure", "--remove-extension", "beta", "--inherit-extensions"],
     ["harness", "list", "extra"],
     ["send", "two", "arguments"],
     ["send", "worker", "1", "hello", "-H", "another"],
@@ -154,7 +161,7 @@ test("invalid arguments fail before connecting and use the requested output mode
 test("contextual command help explains targets and preserves harness-wide watch", async () => {
   for (const command of [
     ["harness", "start"], ["harness", "stop"], ["harness", "destroy"],
-    ["conversation", "create"], ["conversation", "list"],
+    ["conversation", "create"], ["conversation", "configure"], ["conversation", "list"],
     ["send"], ["watch"], ["compact"], ["abort"],
   ]) {
     const result = await exec(process.execPath, [cli, ...command, "--help", "--json"], { env });
@@ -167,6 +174,8 @@ test("contextual command help explains targets and preserves harness-wide watch"
     assert.ok(!help.options.some((option) => option.flags === "-h, --help"));
     assert.equal(help.arguments.length, command[0] === "harness" || command[0] === "send" ? 1 : 0);
     if (["send", "watch", "compact", "abort"].includes(command[0]))
+      assert.ok(help.options.some((option) => option.flags === "-c, --conversation <id>"));
+    if (command[0] === "conversation" && command[1] === "configure")
       assert.ok(help.options.some((option) => option.flags === "-c, --conversation <id>"));
     if (command[0] === "watch") {
       assert.match(help.options.find((option) => option.flags.includes("--conversation")).description, /all conversations/);
@@ -200,6 +209,7 @@ test("other harness-scoped commands reject positional targets and uppercase flag
   const forms = [
     ["conversation","create","worker","--model","p/m"],
     ["conversation","list","worker"],
+    ["conversation","configure","109","--inherit-extensions"],
     ["watch","worker"],
     ["send","worker","2","hello"],
     ["compact","worker","2"],

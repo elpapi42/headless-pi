@@ -7,28 +7,48 @@ import {
 } from "@earendil-works/chord/context";
 import { AgentDoc, Harness, createRegistry } from "@earendil-works/pi-durable";
 import type {
+  AgentChange,
   Conversation,
   ConversationId,
   Cursor,
   EntryId,
   Extension,
   HarnessOptions,
+  RegistryReader,
   Storage,
 } from "@earendil-works/pi-durable";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import type {
+  ConversationConfiguration,
   ConversationOptions,
   ConversationPage,
   ConversationSummary,
   HarnessSpec,
   SendOptions,
 } from "../types.js";
-import { idField, PidError, textField } from "../protocol.js";
+import { extensionSelection, idField, PidError, textField } from "../protocol.js";
 import { Activities } from "./activities.js";
 import { ActivityCapture } from "./activity-capture.js";
 import { ActivityStore } from "./activity-store.js";
-import { discoverExtensions } from "./extensions.js";
+import { defaultExtensions, discoverExtensions } from "./extensions.js";
+
+function installedExtensions(
+  registry: RegistryReader,
+  names: string[],
+): Extension[] {
+  const snapshot = registry.snapshot();
+  return names.map((name) => {
+    const extension = snapshot.extension(name);
+    if (!extension)
+      throw new PidError(
+        "unknown_extension",
+        `Unknown extension ${JSON.stringify(name)}`,
+        { name, installed: snapshot.installed().map((item) => item.name) },
+      );
+    return extension;
+  });
+}
 export function modelRef(value: string): {
   provider: string;
   modelId: string;
@@ -62,6 +82,7 @@ export class Runtime {
   private constructor(
     readonly native: Harness,
     readonly storage: Storage,
+    private readonly registry: RegistryReader,
     private readonly activities?: Activities,
   ) {}
   static async open(
@@ -76,6 +97,7 @@ export class Runtime {
     } = {},
   ): Promise<Runtime> {
     const registry = createRegistry();
+    let settings: HarnessOptions["settings"];
     let hooks: ReturnType<typeof registerHooks> | undefined;
     if (!options.readOnly) {
       const project = pathToFileURL(
@@ -128,6 +150,17 @@ export class Runtime {
             );
           }
         }
+        const defaults = await defaultExtensions(spec.cwd);
+        if (defaults !== undefined) {
+          try {
+            settings = { extensions: installedExtensions(registry, defaults) };
+          } catch (error) {
+            throw new PidError(
+              "invalid_config",
+              `Invalid ${join(spec.cwd, ".pid", "config.json")}: ${String(error)}`,
+            );
+          }
+        }
       } catch (error) {
         hooks.deregister();
         throw error;
@@ -165,6 +198,7 @@ export class Runtime {
         {
           models,
           registry,
+          settings,
           readOnly: options.readOnly,
           env: (target) => {
             const cwd = target.cwd ?? spec.cwd;
@@ -182,7 +216,7 @@ export class Runtime {
         },
         context,
       );
-      runtime = new Runtime(native, storage, options.activities);
+      runtime = new Runtime(native, storage, registry, options.activities);
       runtime.hooks = hooks;
       // Keep ownership of environments created after open, too.
       runtime.environments = envs;
@@ -243,9 +277,16 @@ export class Runtime {
     spec: HarnessSpec,
     options: ConversationOptions,
   ): Promise<ConversationSummary> {
+    if (options.extensions === null)
+      throw new PidError(
+        "invalid_request",
+        "Creation extensions must be an add/remove object",
+      );
+    const extensions = this.extensionChange(options.extensions);
     const agent = {
       cwd: spec.cwd,
       ...(options.model ? { model: modelRef(options.model) } : {}),
+      ...(extensions === undefined ? {} : { extensions }),
     };
     let created: Conversation;
     if (options.fork !== undefined) {
@@ -265,9 +306,10 @@ export class Runtime {
         at as EntryId,
         {
           ownership: { kind: "ownerless" },
-          ...(options.model
-            ? { agent: { model: modelRef(options.model) } }
-            : {}),
+          agent: {
+            ...(options.model ? { model: modelRef(options.model) } : {}),
+            ...(extensions === undefined ? {} : { extensions }),
+          },
         },
         context,
       );
@@ -283,6 +325,26 @@ export class Runtime {
       );
     }
     return this.summary(created.id);
+  }
+  private extensionChange(value: unknown): AgentChange["extensions"] {
+    const selection = extensionSelection(value);
+    if (selection === undefined || selection === null) return selection;
+    return {
+      ...(selection.add === undefined
+        ? {}
+        : { add: installedExtensions(this.registry, selection.add) }),
+      ...(selection.remove === undefined
+        ? {}
+        : { remove: installedExtensions(this.registry, selection.remove) }),
+    };
+  }
+  async configure(
+    id: number,
+    options: ConversationConfiguration,
+  ): Promise<ConversationSummary> {
+    const extensions = this.extensionChange(options.extensions);
+    await (await this.conversation(id)).configure({ extensions }, context);
+    return this.summary(id as ConversationId);
   }
   async list(limit = 50, token?: string): Promise<ConversationPage> {
     if (!Number.isInteger(limit) || limit < 1 || limit > 500)

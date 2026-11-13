@@ -354,6 +354,8 @@ export class Connection implements Client {
   readonly conversations: Client["conversations"] = {
     create: (ref, options) =>
       this.rpc("conversation.create", { ref, ...options }),
+    configure: (ref, conversationId, options) =>
+      this.rpc("conversation.configure", { ref, conversationId, ...options }),
     list: (ref, options = {}) =>
       this.rpc("conversation.list", { ref, ...options }),
   };

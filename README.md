@@ -100,6 +100,24 @@ export default {
 
 There are no built-in agent tools, system prompts, skills, or `AGENTS.md` loading. Supply these through extensions. Extensions share the daemon process. A blocking or fatal extension can affect every harness. Restart the daemon after editing extension code because Node caches imported modules.
 
+Set ordered harness defaults in `<cwd>/.pid/config.json`:
+
+```json
+{"defaultExtensions": ["system-prompt", "codemode", "coding-tools"]}
+```
+
+Values are registered extension names, not folder names. Missing configuration enables all installed extensions; an empty array enables none by default. Invalid configuration and unknown names fail startup. Restart the daemon after changing the file. PID still imports every discovered module, including extensions omitted from defaults.
+
+Conversations can add or remove installed extensions relative to defaults. The SDK accepts `extensions: { add?: string[]; remove?: string[] }` on creation and `conversations.configure()`. Set `extensions: null` on configuration to inherit defaults again. Exact conversation lists are unsupported. Policies persist through native Pi Durable storage and follow future default changes.
+
+```sh
+pid conversation create -h worker --model provider/model --add-extension interactions
+pid conversation configure -h worker -c 2 --add-extension interactions --remove-extension skills
+pid conversation configure -h worker -c 2 --inherit-extensions
+```
+
+Both add/remove flags are repeatable. Each update replaces the previous policy. Configuration requires a running harness and supports existing target inference and `--json`. See the [SDK extension selection contract](packages/sdk/README.md#extension-selection).
+
 Watch emits complete committed `thinking`, `assistant_message`, `user_message`, `image`, `tool_call`, `tool_result`, and `error` objects. Each activity includes an opaque cursor. The default watches new activity. `pid watch --from start` replays retained history and follows new activity. `--from <cursor>` resumes after a processed activity. `--no-follow` reads a finite snapshot, including stopped harnesses. `--json` emits JSONL. Readers pull bounded pages. Transport loss ends the stream explicitly; clients can resume with their last cursor. There is no token feed.
 
 Durable SQLite holds transcript content. LMDB indexes native entry references and retains nested-tool/error activity that native execution can discard. Capture works without watchers. A transactional outbox protects supplemental capture across process crashes. History survives stop/start and daemon restart until harness destruction. Existing transcripts can be replayed after upgrade; old transient extras cannot be recovered. See the [SDK activity contract](packages/sdk/README.md#activity) for cursor, fork, and recovery details.

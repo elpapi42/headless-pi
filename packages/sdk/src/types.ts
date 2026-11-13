@@ -39,7 +39,20 @@ export type ConversationPage = {
   items: ConversationSummary[];
   next?: string;
 };
-export type ConversationOptions =
+export type ExtensionSelection = {
+  /** Appended to harness defaults, with duplicates removed. */
+  add?: string[];
+  /** Removed from both defaults and additions. */
+  remove?: string[];
+};
+export type ConversationConfiguration = {
+  /** Replaces the previous policy; null resets to harness defaults. */
+  extensions?: ExtensionSelection | null;
+};
+export type ConversationOptions = {
+  /** Omission inherits defaults on creation, or the parent's policy when forking. */
+  extensions?: ExtensionSelection;
+} & (
   | {
       model: string;
       fork?: never;
@@ -49,7 +62,8 @@ export type ConversationOptions =
       fork: number;
       at?: number;
       model?: string;
-    };
+    }
+);
 export type SendOptions = {
   requestId?: string;
   whenBusy?: "follow-up" | "steer" | "reject";
@@ -189,6 +203,11 @@ export interface Client {
     create(
       ref: HarnessRef,
       options: ConversationOptions,
+    ): Promise<ConversationSummary>;
+    configure(
+      ref: HarnessRef,
+      conversationId: number,
+      options: ConversationConfiguration,
     ): Promise<ConversationSummary>;
     list(
       ref: HarnessRef,

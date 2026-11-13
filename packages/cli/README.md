@@ -33,8 +33,9 @@ pid harness start [path|id|name] [--name <name>]
 pid harness list
 pid harness stop [harness]
 pid harness destroy [harness]
-pid conversation create [-h <harness>] --model <provider/model>
-pid conversation create [-h <harness>] --fork <conversation> [--at <entry>] [--model <provider/model>]
+pid conversation create [-h <harness>] --model <provider/model> [--add-extension <name>] [--remove-extension <name>]
+pid conversation create [-h <harness>] --fork <conversation> [--at <entry>] [--model <provider/model>] [--add-extension <name>] [--remove-extension <name>]
+pid conversation configure [-h <harness>] [-c <conversation>] [--add-extension <name>] [--remove-extension <name>] [--inherit-extensions]
 pid conversation list [-h <harness>] [--limit <n>] [--cursor <token>]
 pid send <message> [-h <harness>] [-c <conversation>] [--when-busy <follow-up|steer|reject>] [--when-idle <run|reject>] [--request-id <id>] [--wait]
 pid watch [-h <harness>] [-c <conversation>] [--from <now|start|cursor>] [--no-follow]
@@ -51,17 +52,43 @@ Omitted harnesses resolve from an exact canonical match of the current directory
 
 `harness start`, `stop`, and `destroy` accept only a positional target, with no `-h` or `--harness` option. Start accepts a path, ID, or name; stop and destroy accept an ID or name. Explicit targets work from any directory and take priority over context. The CLI saves no current or last-used target.
 
-For `send`, `compact`, and `abort`, an omitted conversation selects the harness's only stored conversation. Zero or multiple conversations require an explicit action. `watch` infers only its harness and watches all conversations unless `-c` is supplied. `conversation create` and `list` do not require a conversation target. No operation other than `harness start` starts a harness, and no operation other than `conversation create` creates a conversation.
+For `send`, `compact`, `abort`, and `conversation configure`, an omitted conversation selects the harness's only stored conversation. Zero or multiple conversations require an explicit action. `watch` infers only its harness and watches all conversations unless `-c` is supplied. `conversation create` and `list` do not require a conversation target. No operation other than `harness start` starts a harness, and no operation other than `conversation create` creates a conversation.
 
 Missing and ambiguous context returns actionable errors. JSON errors use `harness_context_missing`, `harness_ambiguous`, `conversation_context_missing`, or `conversation_ambiguous`, with candidates and an explicit command example in `details`. Conversation ambiguity reports up to two IDs and `more: true` when another page exists. Human receipts identify the resolved targets. Harness listing, daemon commands, and authentication remain global.
 
-The two creation forms are one command, for 12 operations. Every command accepts `--json`. Get command-specific arguments, options, and examples with `pid harness start --help` or `pid help harness start`. `pid --version` shows the installed version. Help and version also support `--json`.
+The two creation forms are one command, for 13 operations. Every command accepts `--json`. Get command-specific arguments, options, and examples with `pid harness start --help` or `pid help harness start`. `pid --version` shows the installed version. Help and version also support `--json`.
 
 `daemon start` writes or updates the managed systemd user unit, enables startup and lingering, starts the service, and checks ZeroMQ readiness. Only this command accepts `--state-dir`. The default is `~/.pid`, and the unit saves the location. A different location conflicts with a running daemon.
 
 Harness references use a six-character ID or unique name. Start also accepts a directory relative to the caller. Start is idempotent. Stop preserves data. Destroy deletes managed execution data and preserves the project and shared credentials. Harness tables show desired and observed state, plus recovery errors when present.
 
 Models belong to conversations. Forks inherit their model unless overridden. Conversation, entry, task, and submission IDs are positive integers scoped to the harness. `--at` requires `--fork`. Conversation tables show model and fork metadata, with a next-page command when more results exist.
+
+## Conversation extensions
+
+Harness defaults come from `<cwd>/.pid/config.json`:
+
+```json
+{"defaultExtensions": ["system-prompt", "codemode", "coding-tools"]}
+```
+
+Names identify registered extensions, not folders. Missing configuration enables all installed extensions. An empty default list enables none. Users install extensions and dependencies themselves. Restart the daemon after changing the file or extension code.
+
+Use repeatable flags to add or remove extensions relative to defaults:
+
+```sh
+pid conversation create -h worker --model provider/model --add-extension interactions --remove-extension skills
+pid conversation configure -h worker -c 2 --add-extension interactions --remove-extension skills
+pid conversation configure -h worker -c 2 --inherit-extensions
+```
+
+The named extensions must be installed. Additions append, duplicates disappear, and removal wins if a name appears in both lists. Unknown names fail without applying changes. There is no `--extensions` exact-list option.
+
+Each configuration command replaces the complete previous add/remove policy. `--inherit-extensions` clears it and cannot combine with add/remove flags. With no extension flags, creation inherits defaults and configuration keeps the current policy. Forks inherit the parent's policy at the fork point unless flags replace it. Policies persist and follow future changes to defaults.
+
+Configuration requires a running harness, uses native configuration boundaries, and does not cancel existing work. Modules remain loaded at harness level. Conversation selection controls their tools, prompt sections, and hooks.
+
+## Message delivery
 
 Send defaults to `--when-busy follow-up` and `--when-idle run`. Steering enters the current run at a native boundary. Rejection flags refuse messages that do not meet the requested busy or idle condition. Retry uncertain delivery with the same message and `--request-id`.
 

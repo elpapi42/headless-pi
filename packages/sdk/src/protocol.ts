@@ -1,4 +1,4 @@
-import type { AuthEvent, ErrorInfo } from "./types.js";
+import type { AuthEvent, ErrorInfo, ExtensionSelection } from "./types.js";
 export const VERSION = 3;
 export const MAX_FRAME_BYTES = 32 * 1024 * 1024;
 export const MAX_QUEUE_BYTES = 32 * 1024 * 1024;
@@ -10,6 +10,7 @@ export const COMMANDS = [
   "harness.stop",
   "harness.destroy",
   "conversation.create",
+  "conversation.configure",
   "conversation.list",
   "send",
   "watch",
@@ -128,6 +129,38 @@ export function optionalBoolean(value: unknown, name: string): boolean {
   if (value !== undefined && typeof value !== "boolean")
     throw new PidError("invalid_request", `Invalid ${name}`);
   return value === true;
+}
+export function extensionNames(value: unknown, name: string): string[] {
+  if (!Array.isArray(value))
+    throw new PidError(
+      "invalid_request",
+      `${name} must be an array of extension names`,
+    );
+  return [
+    ...new Set(
+      value.map((item) => textField(item, `${name} extension name`, 1024)),
+    ),
+  ];
+}
+export function extensionSelection(
+  value: unknown,
+): ExtensionSelection | null | undefined {
+  if (value === undefined || value === null) return value;
+  const selection = record(value);
+  for (const key of Object.keys(selection))
+    if (key !== "add" && key !== "remove")
+      throw new PidError(
+        "invalid_request",
+        `Unsupported extension selection field ${key}`,
+      );
+  return {
+    ...(selection.add === undefined
+      ? {}
+      : { add: extensionNames(selection.add, "add") }),
+    ...(selection.remove === undefined
+      ? {}
+      : { remove: extensionNames(selection.remove, "remove") }),
+  };
 }
 export function encode(value: unknown): Buffer {
   const buffer = Buffer.from(JSON.stringify(value));

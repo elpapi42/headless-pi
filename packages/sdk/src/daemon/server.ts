@@ -18,7 +18,11 @@ import {
 } from "../protocol.js";
 import type { Frame, Request } from "../protocol.js";
 import { endpoint, prepareRuntimeDirectory } from "../paths.js";
-import type { ConversationOptions, ErrorInfo } from "../types.js";
+import type {
+  ConversationConfiguration,
+  ConversationOptions,
+  ErrorInfo,
+} from "../types.js";
 import { Credentials } from "./auth.js";
 import { Reconciler } from "./reconciler.js";
 import { Store } from "./store.js";
@@ -56,7 +60,8 @@ const allowed: Record<Request["command"], readonly string[]> = {
   "harness.list": [],
   "harness.stop": ["ref"],
   "harness.destroy": ["ref"],
-  "conversation.create": ["ref", "model", "fork", "at"],
+  "conversation.create": ["ref", "model", "fork", "at", "extensions"],
+  "conversation.configure": ["ref", "conversationId", "extensions"],
   "conversation.list": ["ref", "limit", "cursor"],
   send: [
     "ref",
@@ -503,8 +508,16 @@ export class Server {
                 ...(model ? { model } : {}),
               };
         const id = this.store.resolve(ref());
-        return this.reconciler.runtime(id).create(this.store.get(id)!, options);
+        return this.reconciler.runtime(id).create(this.store.get(id)!, {
+          ...options,
+          extensions: a.extensions as ConversationOptions["extensions"],
+        });
       }
+      case "conversation.configure":
+        return this.reconciler.runtime(ref()).configure(
+          idField(a.conversationId),
+          { extensions: a.extensions as ConversationConfiguration["extensions"] },
+        );
       case "send": {
         const whenBusy = a.whenBusy ?? "follow-up";
         const whenIdle = a.whenIdle ?? "run";

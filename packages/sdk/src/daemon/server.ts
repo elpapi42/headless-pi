@@ -525,7 +525,7 @@ export class Server {
         const whenIdle = a.whenIdle ?? "run";
         if (
           !["follow-up", "steer", "reject"].includes(whenBusy as string) ||
-          !["run", "reject"].includes(whenIdle as string)
+          !["run", "append", "reject"].includes(whenIdle as string)
         )
           throw new PidError("invalid_request", "Invalid delivery semantics");
         return this.reconciler.runtime(ref()).send(
@@ -534,7 +534,7 @@ export class Server {
           {
             requestId: textField(a.requestId, "requestId", 256),
             whenBusy: whenBusy as "follow-up" | "steer" | "reject",
-            whenIdle: whenIdle as "run" | "reject",
+            whenIdle: whenIdle as "run" | "append" | "reject",
             wait: optionalBoolean(a.wait, "wait"),
           },
           peer.abort.signal,

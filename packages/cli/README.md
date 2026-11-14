@@ -41,7 +41,7 @@ pid conversation create [-h <harness>] --model <provider/model> [--request-id <i
 pid conversation create [-h <harness>] --fork <conversation> [--at <entry>] [--model <provider/model>] [--add-extension <name>] [--remove-extension <name>]
 pid conversation configure [-h <harness>] [-c <conversation>] [--add-extension <name>] [--remove-extension <name>] [--inherit-extensions]
 pid conversation list [-h <harness>] [--limit <n>] [--cursor <token>]
-pid send <message> [-h <harness>] [-c <conversation>] [--when-busy <follow-up|steer|reject>] [--when-idle <run|reject>] [--request-id <id>] [--wait]
+pid send <message> [-h <harness>] [-c <conversation>] [--when-busy <follow-up|steer|reject>] [--when-idle <run|append|reject>] [--request-id <id>] [--wait]
 pid watch [-h <harness>] [-c <conversation>] [--tree] [--from <now|start|cursor>] [--no-follow]
 pid compact [-h <harness>] [-c <conversation>] [--instructions <text>] [--wait]
 pid abort [-h <harness>] [-c <conversation>] [--background]
@@ -98,7 +98,7 @@ Configuration requires a running harness, uses native configuration boundaries, 
 
 ## Message delivery
 
-Send defaults to `--when-busy follow-up` and `--when-idle run`. Steering enters the current run at a native boundary. Rejection flags refuse messages that do not meet the requested busy or idle condition. Retry uncertain delivery with the same message and `--request-id`.
+Send defaults to `--when-busy follow-up` and `--when-idle run`. Steering enters the current run at a native boundary. Rejection flags refuse messages that do not meet the requested busy or idle condition. `--when-idle append` adds the message to an idle conversation's context without starting a run; a busy conversation still follows `--when-busy`. Retry uncertain delivery with the same message and `--request-id`.
 
 ## Machine output
 

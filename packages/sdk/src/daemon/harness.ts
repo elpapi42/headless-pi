@@ -419,17 +419,7 @@ export class Runtime {
     signal?: AbortSignal,
   ): Promise<import("../types.js").SendReceipt> {
     const conversation = await this.conversation(id);
-    const submission = await conversation.submit(
-      {
-        type: "input",
-        content: message,
-        requestId: options.requestId,
-        whenBusy:
-          options.whenBusy === "follow-up" ? "followUp" : options.whenBusy,
-        whenIdle: options.whenIdle === "reject" ? "reject" : undefined,
-      },
-      context,
-    );
+    const submission = await this.submitMessage(id, conversation, message, options);
     return {
       submissionId: submission.id,
       requestId: options.requestId,
@@ -441,6 +431,59 @@ export class Runtime {
           }
         : {}),
     };
+  }
+  /** Busy: `whenBusy` applies. Idle: run, reject, or append as a passive native write without a run. */
+  private async submitMessage(
+    id: number,
+    conversation: Conversation,
+    message: string,
+    options: SendOptions & { requestId: string },
+  ) {
+    if (options.whenIdle === "append") {
+      // A retry returns the original submission, whether it was admitted as an input or a write.
+      const existing = await this.storage.submissionByRequest(
+        id as ConversationId,
+        options.requestId,
+        context,
+      );
+      const handle = existing && (await this.native.submission(existing.id, context));
+      if (handle) return handle;
+    }
+    try {
+      return await conversation.submit(
+        {
+          type: "input",
+          content: message,
+          requestId: options.requestId,
+          whenBusy:
+            options.whenBusy === "follow-up" ? "followUp" : options.whenBusy,
+          whenIdle:
+            options.whenIdle === "reject" || options.whenIdle === "append"
+              ? "reject"
+              : undefined,
+        },
+        context,
+      );
+    } catch (error) {
+      if (
+        options.whenIdle !== "append" ||
+        !(error instanceof Error) ||
+        error.name !== "ConversationIdle"
+      )
+        throw error;
+      // The rejected input wrote nothing, so the same request ID now identifies the write.
+      return conversation.submit(
+        {
+          type: "write",
+          requestId: options.requestId,
+          entry: {
+            kind: "pid.append",
+            model: [{ role: "user", content: message, timestamp: Date.now() }],
+          },
+        },
+        context,
+      );
+    }
   }
   async compact(
     id: number,

@@ -74,7 +74,8 @@ export type ConversationOptions = {
 export type SendOptions = {
   requestId?: string;
   whenBusy?: "follow-up" | "steer" | "reject";
-  whenIdle?: "run" | "reject";
+  /** `append` adds the message to an idle conversation's context without starting a run. */
+  whenIdle?: "run" | "append" | "reject";
   wait?: boolean;
 };
 export type SendReceipt = {

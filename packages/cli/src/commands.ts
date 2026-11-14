@@ -459,7 +459,7 @@ export async function run(
           "--when-idle <mode>",
           "Delivery when the conversation is idle",
         )
-          .choices(["run", "reject"])
+          .choices(["run", "append", "reject"])
           .default("run"),
       )
       .option(
@@ -494,7 +494,7 @@ export async function run(
           `Harness ${output.plain(ref)}, conversation ${id}\n${output.sent(receipt, ref, id)}`,
         );
       }),
-    "  pid send 'Inspect the project'\n  pid send 'Continue' -c 2 --wait\n  pid send 'Continue' -h worker -c 2\n  pid send 'Reconsider' -h worker -c 2 --when-busy steer --when-idle reject",
+    "  pid send 'Inspect the project'\n  pid send 'Continue' -c 2 --wait\n  pid send 'Continue' -h worker -c 2\n  pid send 'Reconsider' -h worker -c 2 --when-busy steer --when-idle reject\n  pid send 'FYI: deploy finished' -c 2 --when-busy steer --when-idle append",
   );
   examples(
     conversationTarget(

@@ -262,7 +262,7 @@ pid send <message> [-h <harness>] [-c <conversation>]
 
 pid send <message> [-h <harness>] [-c <conversation>] \
   [--when-busy <follow-up|steer|reject>] \
-  [--when-idle <run|reject>] \
+  [--when-idle <run|append|reject>] \
   [--request-id <id>] \
   [--wait]
 
@@ -271,6 +271,8 @@ Defaults:
 - "--when-busy follow-up"
 - "--when-idle run"
 - "--wait" disabled
+
+"--when-idle append" adds the message to an idle conversation's context as a native passive write without starting a run. A busy conversation still follows "--when-busy". The same request ID covers both cases.
 
 Without "--wait", return the durable submission ID. With it, wait for settlement. The SDK accepts a caller request ID, and "pid send" also supports "--request-id <id>" for explicit safe retries.
 

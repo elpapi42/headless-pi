@@ -1,17 +1,17 @@
 import { readdir, readFile, realpath, stat } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
-import { extensionNames, PidError, record } from "../protocol.js";
+import { extensionNames, HpiError, record } from "../protocol.js";
 
 export async function defaultExtensions(
   cwd: string,
 ): Promise<string[] | undefined> {
-  const file = join(cwd, ".pid", "config.json");
+  const file = join(cwd, ".hpi", "config.json");
   let source: string;
   try {
     source = await readFile(file, "utf8");
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
-    throw new PidError("invalid_config", `Cannot read ${file}: ${String(error)}`);
+    throw new HpiError("invalid_config", `Cannot read ${file}: ${String(error)}`);
   }
   try {
     const config = record(JSON.parse(source));
@@ -21,7 +21,7 @@ export async function defaultExtensions(
       ? undefined
       : extensionNames(config.defaultExtensions, "defaultExtensions");
   } catch (error) {
-    throw new PidError("invalid_config", `Invalid ${file}: ${String(error)}`);
+    throw new HpiError("invalid_config", `Invalid ${file}: ${String(error)}`);
   }
 }
 
@@ -29,8 +29,8 @@ function isExtensionFile(file: string): boolean {
   return /\.(?:m?js|m?ts)$/.test(file) && !/\.d\.(?:m?ts)$/.test(file);
 }
 
-function invalid(file: string, message: string): PidError {
-  return new PidError("invalid_extension", `Extension ${file}: ${message}`);
+function invalid(file: string, message: string): HpiError {
+  return new HpiError("invalid_extension", `Extension ${file}: ${message}`);
 }
 
 async function folderEntries(directory: string): Promise<string[]> {
@@ -116,7 +116,7 @@ export async function discoverExtensions(directory: string): Promise<string[]> {
         throw invalid(file, "Entry point must be a file");
       canonical = await realpath(file);
     } catch (error) {
-      if (error instanceof PidError) throw error;
+      if (error instanceof HpiError) throw error;
       throw invalid(file, `Cannot read entry point: ${String(error)}`);
     }
     if (!seen.has(canonical)) {

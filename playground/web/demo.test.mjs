@@ -6,7 +6,7 @@ import { access, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
-import { connect } from "@elpapi42/pid-sdk";
+import { connect } from "@elpapi42/headless-pi-sdk";
 
 test("isolated demo supports tools and compaction and removes its data on repeated shutdown signals", { timeout: 15000 }, async () => {
   const child = spawn(process.execPath, [fileURLToPath(new URL("./demo.mjs", import.meta.url))], {
@@ -23,7 +23,7 @@ test("isolated demo supports tools and compaction and removes its data on repeat
     const ready = await new Promise((resolve, reject) => {
       child.stdout.on("data", (chunk) => {
         output += chunk;
-        const url = output.match(/PID isolated demo: (http:\/\/127\.0\.0\.1:\d+)/)?.[1];
+        const url = output.match(/Headless Pi isolated demo: (http:\/\/127\.0\.0\.1:\d+)/)?.[1];
         const project = output.match(/Extra project directory: (.+)\n/)?.[1];
         if (url && project) resolve({url,project});
       });
@@ -31,7 +31,7 @@ test("isolated demo supports tools and compaction and removes its data on repeat
       child.once("exit", () => reject(new Error("Demo exited before readiness: " + errors)));
     });
     directory = dirname(ready.project);
-    assert.ok(directory.startsWith(join(tmpdir(), "pid-web-demo-")));
+    assert.ok(directory.startsWith(join(tmpdir(), "hpi-web-demo-")));
     process.env.XDG_RUNTIME_DIR = join(directory, "run");
     client = await connect();
     const harness = (await client.harnesses.list())[0];
@@ -54,6 +54,6 @@ test("isolated demo supports tools and compaction and removes its data on repeat
     await client?.close();
     if (previous === undefined) delete process.env.XDG_RUNTIME_DIR; else process.env.XDG_RUNTIME_DIR = previous;
     if (child.exitCode === null && child.signalCode === null) { child.kill("SIGKILL"); await exited; }
-    if (directory?.startsWith(join(tmpdir(), "pid-web-demo-"))) await rm(directory, {recursive:true,force:true});
+    if (directory?.startsWith(join(tmpdir(), "hpi-web-demo-"))) await rm(directory, {recursive:true,force:true});
   }
 });

@@ -1,12 +1,12 @@
-# PID web playground
+# Headless Pi web playground
 
-A disposable local client of the public PID SDK. The browser uses a small Node HTTP adapter. It does not open PID's databases or require the CLI package.
+A disposable local client of the public Headless Pi SDK. The browser uses a small Node HTTP adapter. It does not open Headless Pi's databases or require the CLI package.
 
 From the repository root:
 
 ```sh
-pid daemon start
-pid auth login openai
+hpi daemon start
+hpi auth login openai
 npm run web
 ```
 
@@ -24,4 +24,4 @@ For an isolated demo without credentials or provider charges:
 npm run web:demo
 ```
 
-Open **http://127.0.0.1:4311**. The demo uses a real SDK/ZeroMQ daemon with a deterministic faux model, temporary state, and temporary projects. Its console prints an extra project path for testing harness creation. Use `faux/faux-1` for new conversations. Ctrl+C closes the demo and removes its temporary data. The demo does not change your running PID daemon.
+Open **http://127.0.0.1:4311**. The demo uses a real SDK/ZeroMQ daemon with a deterministic faux model, temporary state, and temporary projects. Its console prints an extra project path for testing harness creation. Use `faux/faux-1` for new conversations. Ctrl+C closes the demo and removes its temporary data. The demo does not change your running Headless Pi daemon.

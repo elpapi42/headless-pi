@@ -2,7 +2,7 @@ import { mkdir, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { HarnessOptions } from "@earendil-works/pi-durable";
 import type { DesiredState, ErrorInfo, HarnessInfo } from "../types.js";
-import { errorInfo, PidError } from "../protocol.js";
+import { errorInfo, HpiError } from "../protocol.js";
 import { Activities } from "./activities.js";
 import { Runtime } from "./harness.js";
 import { Store } from "./store.js";
@@ -89,7 +89,7 @@ export class Reconciler {
     await this.run(id);
     const info = this.info(id);
     if (info.desired !== target)
-      throw new PidError(
+      throw new HpiError(
         "superseded",
         "A newer lifecycle request changed the desired state",
         { id },
@@ -195,7 +195,7 @@ export class Reconciler {
         state.retryAt =
           Date.now() +
           Math.min(30000, 500 * 2 ** Math.min(state.failures++, 6));
-        throw new PidError("reconcile_failed", state.error.message, {
+        throw new HpiError("reconcile_failed", state.error.message, {
           id,
           desired: this.store.get(id)?.desired,
           cause: state.error.code,
@@ -215,12 +215,12 @@ export class Reconciler {
     const spec = this.store.get(id)!;
     const state = this.state(id);
     if (spec.desired !== "running")
-      throw new PidError(
+      throw new HpiError(
         spec.desired === "absent" ? "harness_destroying" : "harness_stopped",
         "Harness is not declared running",
       );
     if (!state.runtime || state.actual !== "running")
-      throw new PidError("harness_unavailable", "Harness is not ready", {
+      throw new HpiError("harness_unavailable", "Harness is not ready", {
         id,
         error: state.error,
       });
@@ -241,14 +241,14 @@ export class Reconciler {
     return this.serial(id, async () => {
       const spec = this.store.get(id);
       if (!spec || spec.desired === "absent")
-        throw new PidError("harness_destroying", "Harness deletion is pending");
+        throw new HpiError("harness_destroying", "Harness deletion is pending");
       const running = this.state(id).runtime;
       if (running) return action(running);
       const file = join(this.store.stateDir, "harnesses", id, "session.sqlite");
       try {
         await stat(file);
       } catch {
-        throw new PidError(
+        throw new HpiError(
           "storage_unavailable",
           "Harness database is missing",
         );

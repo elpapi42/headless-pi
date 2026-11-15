@@ -2,7 +2,7 @@ node_modules/
 dist/
 *.tgz
 coverage/
-/.pid/data.mdb
-/.pid/lock.mdb
-/.pid/harnesses/
-/.pid/auth/
+/.hpi/data.mdb
+/.hpi/lock.mdb
+/.hpi/harnesses/
+/.hpi/auth/

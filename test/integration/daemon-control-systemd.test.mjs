@@ -20,42 +20,42 @@ test("real systemd restart reloads extensions and restores harnesses; uninstall 
     t.skip("No reachable user systemd manager");
     return;
   }
-  const directory = await mkdtemp(join(tmpdir(), "pid-control-systemd-"));
-  const keys = ["XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "DBUS_SESSION_BUS_ADDRESS", "PATH", "PID_CONTROL_UNIT", "PID_CONTROL_SOURCE", "PID_CONTROL_MANAGER_RUNTIME"];
+  const directory = await mkdtemp(join(tmpdir(), "hpi-control-systemd-"));
+  const keys = ["XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "DBUS_SESSION_BUS_ADDRESS", "PATH", "HPI_CONTROL_UNIT", "HPI_CONTROL_SOURCE", "HPI_CONTROL_MANAGER_RUNTIME"];
   const previous = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
   process.env.XDG_RUNTIME_DIR = join(directory, "run");
   process.env.XDG_CONFIG_HOME = join(directory, "config");
   process.env.DBUS_SESSION_BUS_ADDRESS = bus;
-  const unit = `pid-control-${randomUUID().slice(0, 8)}.service`;
+  const unit = `hpi-control-${randomUUID().slice(0, 8)}.service`;
   const source = join(directory, unit);
-  process.env.PID_CONTROL_UNIT = unit;
-  process.env.PID_CONTROL_SOURCE = source;
-  process.env.PID_CONTROL_MANAGER_RUNTIME = previous.XDG_RUNTIME_DIR || `/run/user/${process.getuid()}`;
+  process.env.HPI_CONTROL_UNIT = unit;
+  process.env.HPI_CONTROL_SOURCE = source;
+  process.env.HPI_CONTROL_MANAGER_RUNTIME = previous.XDG_RUNTIME_DIR || `/run/user/${process.getuid()}`;
   const bin = join(directory, "bin");
   await mkdir(bin);
   process.env.PATH = bin + ":" + process.env.PATH;
   // Translate the fixed service name to a disposable unit. All jobs run on the real manager,
-  // but enablement is runtime-only and this test never touches the user's actual pid.service.
+  // but enablement is runtime-only and this test never touches the user's actual hpi.service.
   await writeFile(join(bin, "systemctl"), `#!/usr/bin/env node
 const fs=require('node:fs');const path=require('node:path');const {spawnSync}=require('node:child_process');
-const managed=path.join(process.env.XDG_CONFIG_HOME,'systemd/user/pid.service');
-const source=process.env.PID_CONTROL_SOURCE;
-let args=process.argv.slice(2).map(value=>value==='pid.service'?process.env.PID_CONTROL_UNIT:value);
+const managed=path.join(process.env.XDG_CONFIG_HOME,'systemd/user/hpi.service');
+const source=process.env.HPI_CONTROL_SOURCE;
+let args=process.argv.slice(2).map(value=>value==='hpi.service'?process.env.HPI_CONTROL_UNIT:value);
 if(args.includes('daemon-reload')||args.includes('enable')) {
   if(fs.existsSync(managed)) fs.copyFileSync(managed,source); else fs.rmSync(source,{force:true});
 }
-if(args.includes('enable')) args=[...args.filter(value=>value!==process.env.PID_CONTROL_UNIT),'--runtime',source];
-const result=spawnSync('/usr/bin/systemctl',args,{env:{...process.env,XDG_RUNTIME_DIR:process.env.PID_CONTROL_MANAGER_RUNTIME},encoding:'utf8'});
-const output=(result.stdout||'').split('\\n').map(line=>line.startsWith('FragmentPath=')&&path.basename(line.slice(13))===process.env.PID_CONTROL_UNIT?'FragmentPath='+managed:line).join('\\n');
+if(args.includes('enable')) args=[...args.filter(value=>value!==process.env.HPI_CONTROL_UNIT),'--runtime',source];
+const result=spawnSync('/usr/bin/systemctl',args,{env:{...process.env,XDG_RUNTIME_DIR:process.env.HPI_CONTROL_MANAGER_RUNTIME},encoding:'utf8'});
+const output=(result.stdout||'').split('\\n').map(line=>line.startsWith('FragmentPath=')&&path.basename(line.slice(13))===process.env.HPI_CONTROL_UNIT?'FragmentPath='+managed:line).join('\\n');
 process.stdout.write(output);process.stderr.write(result.stderr||'');process.exit(result.status??1);
 `, {mode: 0o755});
   await writeFile(join(bin, "loginctl"), "#!/bin/sh\nif [ \"$1\" = show-user ]; then echo yes; else exit 1; fi\n", {mode: 0o755});
   const stateDir = join(directory, "state");
   const project = join(directory, "project");
-  await mkdir(join(project, ".pid", "extensions"), {recursive: true});
-  const extension = join(project, ".pid", "extensions", "startup.mjs");
+  await mkdir(join(project, ".hpi", "extensions"), {recursive: true});
+  const extension = join(project, ".hpi", "extensions", "startup.mjs");
   await writeFile(extension, 'export default {name:"startup"};');
-  const unitFile = join(directory, "config", "systemd", "user", "pid.service");
+  const unitFile = join(directory, "config", "systemd", "user", "hpi.service");
   let client;
   try {
     const initial = await startDaemon({stateDir, timeoutMs: 10000});

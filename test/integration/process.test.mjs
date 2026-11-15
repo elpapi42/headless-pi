@@ -28,7 +28,7 @@ test(
   "daemon main holds a process-lifetime lock across state directories and restores desired state after SIGKILL",
   { timeout: 30000 },
   async () => {
-    const directory = await mkdtemp(join(tmpdir(), "pid-process-"));
+    const directory = await mkdtemp(join(tmpdir(), "hpi-process-"));
     const previous = process.env.XDG_RUNTIME_DIR;
     process.env.XDG_RUNTIME_DIR = join(directory, "run");
     const cwd = join(directory, "project");

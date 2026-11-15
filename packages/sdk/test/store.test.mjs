@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { Store } from "../dist/daemon/store.js";
 
 test("short IDs retry registry/name collisions, cwd registration is idempotent, and absent intent survives reopen", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "pid-store-"));
+  const directory = await mkdtemp(join(tmpdir(), "hpi-store-"));
   const a = join(directory, "a");
   const b = join(directory, "b");
   await mkdir(a);

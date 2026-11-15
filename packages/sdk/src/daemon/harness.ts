@@ -28,17 +28,20 @@ import type {
   HarnessSpec,
   SendOptions,
 } from "../types.js";
-import { extensionSelection, idField, PidError, textField } from "../protocol.js";
+import { extensionSelection, idField, HpiError, textField } from "../protocol.js";
 import { Activities } from "./activities.js";
 import { ActivityCapture } from "./activity-capture.js";
 import { ActivityStore } from "./activity-store.js";
 import { defaultExtensions, discoverExtensions } from "./extensions.js";
 
-const CreationRequest = defineDocFamily<{ fingerprint: string; conversationId: number }, null>({
-  kind: "pid.conversation.create", scope: "session", version: 1, family: true,
+const creationRequest = (kind: string) => defineDocFamily<{ fingerprint: string; conversationId: number }, null>({
+  kind, scope: "session", version: 1, family: true,
   initial: () => ({ fingerprint: "", conversationId: 0 }),
   checkpointWhen: () => true,
 });
+const CreationRequest = creationRequest("hpi.conversation.create");
+// Receipts written before the rename from PID. They are still honored, so an old request ID finds its conversation.
+const LegacyCreationRequest = creationRequest("pid.conversation.create");
 
 function installedExtensions(
   registry: RegistryReader,
@@ -48,7 +51,7 @@ function installedExtensions(
   return names.map((name) => {
     const extension = snapshot.extension(name);
     if (!extension)
-      throw new PidError(
+      throw new HpiError(
         "unknown_extension",
         `Unknown extension ${JSON.stringify(name)}`,
         { name, installed: snapshot.installed().map((item) => item.name) },
@@ -63,7 +66,7 @@ export function modelRef(value: string): {
   textField(value, "model", 1024);
   const slash = value.indexOf("/");
   if (slash < 1 || slash === value.length - 1)
-    throw new PidError(
+    throw new HpiError(
       "invalid_model",
       "Model must have provider/model format",
     );
@@ -72,14 +75,14 @@ export function modelRef(value: string): {
 function cursorDecode(token?: string): Cursor | undefined {
   if (token === undefined) return;
   if (!/^[A-Za-z0-9_-]+$/.test(token) || token.length > 8192)
-    throw new PidError("invalid_cursor", "Invalid conversation cursor");
+    throw new HpiError("invalid_cursor", "Invalid conversation cursor");
   try {
     const value = JSON.parse(Buffer.from(token, "base64url").toString());
     if (!value || typeof value !== "object" || Array.isArray(value))
       throw new Error();
     return value;
   } catch {
-    throw new PidError("invalid_cursor", "Invalid conversation cursor");
+    throw new HpiError("invalid_cursor", "Invalid conversation cursor");
   }
 }
 export class Runtime {
@@ -133,7 +136,7 @@ export class Runtime {
         },
       });
       try {
-        const directory = join(spec.cwd, ".pid", "extensions");
+        const directory = join(spec.cwd, ".hpi", "extensions");
         for (const file of await discoverExtensions(directory)) {
           try {
             const module = await import(pathToFileURL(file).href);
@@ -154,7 +157,7 @@ export class Runtime {
             for (const extension of exports)
               registry.install(extension as Extension);
           } catch (error) {
-            throw new PidError(
+            throw new HpiError(
               "invalid_extension",
               `Failed to load extension ${file}: ${String(error)}`,
             );
@@ -165,9 +168,9 @@ export class Runtime {
           try {
             settings = { extensions: installedExtensions(registry, defaults) };
           } catch (error) {
-            throw new PidError(
+            throw new HpiError(
               "invalid_config",
-              `Invalid ${join(spec.cwd, ".pid", "config.json")}: ${String(error)}`,
+              `Invalid ${join(spec.cwd, ".hpi", "config.json")}: ${String(error)}`,
             );
           }
         }
@@ -251,7 +254,7 @@ export class Runtime {
       context,
     );
     if (!record)
-      throw new PidError(
+      throw new HpiError(
         "conversation_not_found",
         "Conversation does not exist in this harness",
       );
@@ -285,7 +288,7 @@ export class Runtime {
       context,
     );
     if (!conversation)
-      throw new PidError(
+      throw new HpiError(
         "conversation_not_found",
         "Conversation does not exist in this harness",
       );
@@ -302,16 +305,17 @@ export class Runtime {
   }
   private async createOnce(spec: HarnessSpec, options: ConversationOptions): Promise<ConversationSummary> {
     const policy = options.extensions === undefined ? undefined : extensionSelection(options.extensions);
-    if (policy === null) throw new PidError("invalid_request", "Creation extensions must be an add/remove object");
+    if (policy === null) throw new HpiError("invalid_request", "Creation extensions must be an add/remove object");
     const fingerprint = JSON.stringify({ model: options.model ?? null, fork: options.fork ?? null,
       at: options.at ?? null, extensions: policy === undefined ? null : { add: policy.add ?? [], remove: policy.remove ?? [] } });
     const key = options.requestId === undefined ? undefined : createHash("sha256")
       .update(textField(options.requestId, "requestId", 256)).digest("hex");
     if (key) {
-      const previous = await this.native.snapshot(CreationRequest, key, context);
+      const previous = await this.native.snapshot(CreationRequest, key, context)
+        ?? await this.native.snapshot(LegacyCreationRequest, key, context);
       if (previous) {
         if (previous.fingerprint !== fingerprint)
-          throw new PidError("request_id_conflict", "Creation request ID was already used with different options");
+          throw new HpiError("request_id_conflict", "Creation request ID was already used with different options");
         return this.summary(previous.conversationId as ConversationId);
       }
     }
@@ -336,7 +340,7 @@ export class Runtime {
           context,
         ));
       if (at === undefined)
-        throw new PidError(
+        throw new HpiError(
           "empty_conversation",
           "Cannot fork an empty conversation",
         );
@@ -354,7 +358,7 @@ export class Runtime {
       );
     } else {
       if (!options.model)
-        throw new PidError(
+        throw new HpiError(
           "model_required",
           "New conversations require a model",
         );
@@ -387,7 +391,7 @@ export class Runtime {
   }
   async list(limit = 50, token?: string): Promise<ConversationPage> {
     if (!Number.isInteger(limit) || limit < 1 || limit > 500)
-      throw new PidError(
+      throw new HpiError(
         "invalid_limit",
         "Conversation page size must be between 1 and 500",
       );
@@ -477,7 +481,7 @@ export class Runtime {
           type: "write",
           requestId: options.requestId,
           entry: {
-            kind: "pid.append",
+            kind: "hpi.append",
             model: [{ role: "user", content: message, timestamp: Date.now() }],
           },
         },

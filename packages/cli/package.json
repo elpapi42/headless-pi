@@ -1,14 +1,14 @@
 {
-  "name": "@elpapi42/pid-cli",
+  "name": "@elpapi42/headless-pi-cli",
   "version": "0.1.0",
   "type": "module",
-  "description": "Human-first CLI for PID with optional JSON output",
+  "description": "Human-first CLI for Headless Pi with optional JSON output",
   "license": "UNLICENSED",
   "engines": {
     "node": ">=22.19.0"
   },
   "bin": {
-    "pid": "./dist/main.js"
+    "hpi": "./dist/main.js"
   },
   "files": [
     "dist",
@@ -19,7 +19,7 @@
     "prepack": "npm run build"
   },
   "dependencies": {
-    "@elpapi42/pid-sdk": "0.1.0",
+    "@elpapi42/headless-pi-sdk": "0.1.0",
     "@inquirer/prompts": "7.10.1",
     "commander": "15.1.0"
   }

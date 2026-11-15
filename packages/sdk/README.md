@@ -1,11 +1,11 @@
-# @elpapi42/pid-sdk
+# @elpapi42/headless-pi-sdk
 
 TypeScript SDK for a local, shared Pi Durable daemon. The SDK includes the compiled private daemon, LMDB, ZeroMQ, and pinned native Pi packages. The CLI is a separate package and is not required.
 
 Requires Linux, Node.js 22.19 or later, systemd user services, and util-linux `/usr/bin/flock`. The package name is configured for this MVP and has not been published.
 
 ```ts
-import { connect, startDaemon } from "@elpapi42/pid-sdk";
+import { connect, startDaemon } from "@elpapi42/headless-pi-sdk";
 
 await startDaemon(); // Explicit persistent systemd setup and readiness check.
 const client = await connect();
@@ -52,7 +52,7 @@ try {
 Daemon service functions are standalone exports and work without `connect()`:
 
 ```ts
-import { startDaemon, stopDaemon, restartDaemon } from "@elpapi42/pid-sdk";
+import { startDaemon, stopDaemon, restartDaemon } from "@elpapi42/headless-pi-sdk";
 
 await startDaemon({ stateDir: "/path/to/state" });
 const info = await restartDaemon({ timeoutMs: 60_000 });
@@ -63,7 +63,7 @@ await stopDaemon(); // { stopped: true }, service uninstalled.
 
 `restartDaemon({ timeoutMs? })` preserves the existing unit and saved state directory. It starts an installed but stopped service, waits for the daemon process reported by systemd, and reports harness recovery failures. A missing installation returns `daemon_not_installed`; call `startDaemon()` to reinstall. Reconnect SDK clients and watches after restart.
 
-All three operations share the bootstrap lock. Stop and restart reject unsupported options, including `stateDir`. Only PID-managed units owned by the current user are controlled; symlinked unit files and units loaded from another location return `service_conflict`. Stop removes the saved custom state-directory choice with the unit, so pass `stateDir` again when reinstalling to reuse that location.
+All three operations share the bootstrap lock. Stop and restart reject unsupported options, including `stateDir`. Only units managed by Headless Pi and owned by the current user are controlled; symlinked unit files and units loaded from another location return `service_conflict`. Stop removes the saved custom state-directory choice with the unit, so pass `stateDir` again when reinstalling to reuse that location.
 
 ## API
 
@@ -86,11 +86,11 @@ All three operations share the bootstrap lock. Stop and restart reject unsupport
 
 Harness IDs have six random lowercase letters or digits, with collision retries. Names are unique. Conversation, entry, task, and submission IDs are native positive integers scoped to a harness. Tool call and request IDs are strings.
 
-Send options are `requestId?`, `whenBusy?: "follow-up" | "steer" | "reject"`, `whenIdle?: "run" | "append" | "reject"`, and `wait?: boolean`. Defaults are follow-up, run, and no wait. `append` adds the message to an idle conversation's context as a native passive write, without starting a run; a busy conversation still follows `whenBusy`. Use the same request ID and message when retrying an uncertain submission. A `delivery_uncertain` error includes the request ID. PID does not retry mutations automatically. Native submission and task settlement types are retained in receipts.
+Send options are `requestId?`, `whenBusy?: "follow-up" | "steer" | "reject"`, `whenIdle?: "run" | "append" | "reject"`, and `wait?: boolean`. Defaults are follow-up, run, and no wait. `append` adds the message to an idle conversation's context as a native passive write, without starting a run; a busy conversation still follows `whenBusy`. Use the same request ID and message when retrying an uncertain submission. A `delivery_uncertain` error includes the request ID. Headless Pi does not retry mutations automatically. Native submission and task settlement types are retained in receipts.
 
 Conversation creation also accepts a harness-scoped `requestId`. Repeating it with identical creation options returns the original conversation, including after a lost response or daemon restart. Different options return `request_id_conflict`. The receipt shares the native SQLite creation transaction and adds no LMDB index. An omitted fork entry is resolved only on the first creation. Without a request ID, each call creates a new conversation. A daemon with this addition is required.
 
-`PidError` has `code`, `message`, optional `details`, and `toJSON()`. A failed lifecycle command can leave accepted desired intent in place. List harnesses to inspect convergence. Reconnect explicitly after a daemon restart or a lost connection.
+`HpiError` has `code`, `message`, optional `details`, and `toJSON()`. A failed lifecycle command can leave accepted desired intent in place. List harnesses to inspect convergence. Reconnect explicitly after a daemon restart or a lost connection.
 
 ## Authentication
 
@@ -108,7 +108,7 @@ await client.auth.login("openrouter", {
 
 Prompt types are `text`, `secret`, `manual_code`, and `select`. Event types are `info`, `progress`, `auth_url`, and `device_code`. The daemon owns private persistent credentials and serializes updates and refreshes. Applications must keep prompt answers out of their logs.
 
-The daemon supplies the provider with the app name `PID` and one stable installation UUID saved in `auth/.device-id`. OpenAI account login requires that host identity. The UUID persists across daemon restarts and is separate from the LMDB harness registry.
+The daemon supplies the provider with the app name `Headless Pi` and one stable installation UUID saved in `auth/.device-id`. OpenAI account login requires that host identity. The UUID persists across daemon restarts and is separate from the LMDB harness registry.
 
 ## Activity
 
@@ -160,15 +160,15 @@ Durable SQLite retains transcript content. LMDB holds ordered entry references a
 
 Readers request pages of at most 32 activities, normally at most 1 MiB. A single larger activity may occupy one page, within the 32 MiB transport limit. Slow readers do not accumulate an unbounded memory queue. History remains until harness destruction; stop and restart preserve it. `follow: false` works for stopped harnesses without loading extensions or resuming tasks. The private protocol is version 3, so upgrade the SDK, daemon, CLI, and web process together. Back up the complete state directory with the daemon stopped to keep SQLite and LMDB consistent.
 
-Extensions load from `<cwd>/.pid/extensions/` as native Durable default exports, either one object or an array. Supported direct files are `.js`, `.mjs`, `.ts`, and `.mts`, excluding `.d.ts` and `.d.mts`. For each immediate folder, `package.json` can declare `"pi": { "extensions": ["./src/main.ts"] }` with explicit relative module paths. That declaration takes precedence, including an empty array. Otherwise PID selects `index.ts`, `index.js`, `index.mts`, or `index.mjs`, in that order. Helper modules load through imports, without recursive discovery or manifest glob expansion.
+Extensions load from `<cwd>/.hpi/extensions/` as native Durable default exports, either one object or an array. Supported direct files are `.js`, `.mjs`, `.ts`, and `.mts`, excluding `.d.ts` and `.d.mts`. For each immediate folder, `package.json` can declare `"pi": { "extensions": ["./src/main.ts"] }` with explicit relative module paths. That declaration takes precedence, including an empty array. Otherwise Headless Pi selects `index.ts`, `index.js`, `index.mts`, or `index.mjs`, in that order. Helper modules load through imports, without recursive discovery or manifest glob expansion.
 
-Entry-point paths are sorted and deduplicated by real path, including symlinks. Invalid manifests, missing declared files, and load failures prevent harness startup with the affected path. Users place extensions in the folder and install their dependencies themselves. PID never downloads, clones, updates, or installs extension packages. Pi coding-agent factory exports require adaptation to Durable.
+Entry-point paths are sorted and deduplicated by real path, including symlinks. Invalid manifests, missing declared files, and load failures prevent harness startup with the affected path. Users place extensions in the folder and install their dependencies themselves. Headless Pi never downloads, clones, updates, or installs extension packages. Pi coding-agent factory exports require adaptation to Durable.
 
 Native package imports from within the project share the SDK's pinned runtime. External symlink targets use normal Node resolution and need their own dependencies. Restart the daemon after extension edits. All harnesses share the daemon process and its failure boundary.
 
 ## Extension selection
 
-Set harness defaults in `<cwd>/.pid/config.json`, using registered extension names rather than folder names:
+Set harness defaults in `<cwd>/.hpi/config.json`, using registered extension names rather than folder names:
 
 ```json
 {

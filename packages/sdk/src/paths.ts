@@ -2,18 +2,18 @@ import { chmod, lstat, mkdir, open, realpath, rename } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
-import { PidError } from "./protocol.js";
+import { HpiError } from "./protocol.js";
 export function runtimeDirectory(): string {
   return join(
     process.env.XDG_RUNTIME_DIR ||
-      join(tmpdir(), `pid-${process.getuid?.() ?? "user"}`),
-    "pid",
+      join(tmpdir(), `hpi-${process.getuid?.() ?? "user"}`),
+    "hpi",
   );
 }
 export function endpoint(): string {
   const socket = join(runtimeDirectory(), "daemon.sock");
   if (Buffer.byteLength(socket) > 103)
-    throw new PidError(
+    throw new HpiError(
       "ipc_path_too_long",
       "The per-user runtime directory is too long for Unix IPC",
     );
@@ -24,7 +24,7 @@ export function unitPath(): string {
     process.env.XDG_CONFIG_HOME || join(homedir(), ".config"),
     "systemd",
     "user",
-    "pid.service",
+    "hpi.service",
   );
 }
 export function absolutePath(path: string, base = process.cwd()): string {
@@ -45,9 +45,9 @@ export async function privateDirectory(path: string): Promise<string> {
     stat.isSymbolicLink() ||
     stat.uid !== process.getuid?.()
   )
-    throw new PidError(
+    throw new HpiError(
       "unsafe_directory",
-      "PID requires a private directory owned by the current user",
+      "Headless Pi requires a private directory owned by the current user",
     );
   await chmod(path, 0o700);
   return realpath(path);
@@ -67,9 +67,9 @@ export async function validateEndpoint(): Promise<void> {
         value.uid !== process.getuid?.() ||
         (value.mode & 0o077) !== 0
       )
-        throw new PidError(
+        throw new HpiError(
           "unsafe_endpoint",
-          "PID runtime directories must be private and owned by the current user",
+          "Headless Pi runtime directories must be private and owned by the current user",
         );
     }
     const socket = await lstat(endpoint().slice(6));
@@ -78,13 +78,13 @@ export async function validateEndpoint(): Promise<void> {
       socket.uid !== process.getuid?.() ||
       (socket.mode & 0o077) !== 0
     )
-      throw new PidError(
+      throw new HpiError(
         "unsafe_endpoint",
-        "PID socket must be private and owned by the current user",
+        "Headless Pi socket must be private and owned by the current user",
       );
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT")
-      throw new PidError(
+      throw new HpiError(
         "daemon_unavailable",
         "The daemon endpoint does not exist",
       );

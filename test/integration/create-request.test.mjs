@@ -3,12 +3,15 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createHash } from "node:crypto";
+import { defineDocFamily } from "@earendil-works/pi-durable";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels, fauxProvider } from "@earendil-works/pi-ai";
 import { Server } from "../../packages/sdk/dist/daemon/server.js";
 import { connect } from "../../packages/sdk/dist/index.js";
 
 test("creation receipts survive lost replies, concurrent clients, and daemon restart", { timeout: 30000 }, async () => {
-  const dir = await mkdtemp(join(tmpdir(), "pid-create-request-"));
+  const dir = await mkdtemp(join(tmpdir(), "hpi-create-request-"));
   const previous = process.env.XDG_RUNTIME_DIR;
   process.env.XDG_RUNTIME_DIR = join(dir, "run");
   const models = createModels(); models.setProvider(fauxProvider().provider);
@@ -34,6 +37,15 @@ test("creation receipts survive lost replies, concurrent clients, and daemon res
     server = await Server.open(join(dir, "state"), { models }); a = await connect();
     assert.equal((await a.conversations.create(h.id, options)).id, one.id);
     assert.equal((await a.conversations.create(h.id, { ...options, requestId: "lost" })).id, recovered.id);
+    assert.equal((await a.conversations.list(h.id)).items.length, 2);
+    // A receipt saved under the kind used before the rename from PID still identifies its conversation.
+    const legacy = defineDocFamily({ kind: "pid.conversation.create", scope: "session", version: 1, family: true,
+      initial: () => ({ fingerprint: "", conversationId: 0 }), checkpointWhen: () => true });
+    const key = createHash("sha256").update("old").digest("hex");
+    await server.reconciler.runtime(h.id).native.commit(async tx => {
+      const receipt = await tx.doc(legacy, key, null); receipt.fingerprint = "before the rename"; receipt.conversationId = one.id;
+    }, BACKGROUND_CONTEXT);
+    await assert.rejects(a.conversations.create(h.id, { ...options, requestId: "old" }), e => e.code === "request_id_conflict");
     assert.equal((await a.conversations.list(h.id)).items.length, 2);
     const unkeyed = await a.conversations.create(h.id, { model: "faux/faux-1" });
     assert.notEqual(unkeyed.id, one.id);

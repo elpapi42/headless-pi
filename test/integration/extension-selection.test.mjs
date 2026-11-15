@@ -14,12 +14,12 @@ const execute = promisify(execFile);
 const cli = new URL("../../packages/cli/dist/main.js", import.meta.url).pathname;
 
 test("SDK and contextual CLI select conversation extensions through ZeroMQ and reject unsupported policies atomically", {timeout: 30000}, async () => {
-  const directory = await mkdtemp(join(tmpdir(), "pid-selection-cli-"));
+  const directory = await mkdtemp(join(tmpdir(), "hpi-selection-cli-"));
   const previous = process.env.XDG_RUNTIME_DIR;
   process.env.XDG_RUNTIME_DIR = join(directory, "run");
   const project = join(directory, "project");
   const elsewhere = join(directory, "elsewhere");
-  const extensions = join(project, ".pid", "extensions");
+  const extensions = join(project, ".hpi", "extensions");
   await mkdir(extensions, {recursive: true});
   await mkdir(elsewhere);
   for (const name of ["alpha", "beta", "optional"]) {
@@ -30,7 +30,7 @@ test("SDK and contextual CLI select conversation extensions through ZeroMQ and r
           execute: async () => ({output: [{type: "text", text: "ran ${name}"}]})}]};
     `);
   }
-  await writeFile(join(project, ".pid", "config.json"), JSON.stringify({defaultExtensions: ["alpha", "beta"]}));
+  await writeFile(join(project, ".hpi", "config.json"), JSON.stringify({defaultExtensions: ["alpha", "beta"]}));
   const models = createModels();
   const faux = fauxProvider();
   models.setProvider(faux.provider);

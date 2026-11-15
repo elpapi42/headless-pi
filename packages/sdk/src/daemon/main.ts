@@ -2,7 +2,7 @@ import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import { prepareRuntimeDirectory } from "../paths.js";
-import { errorInfo, PidError, textField } from "../protocol.js";
+import { errorInfo, HpiError, textField } from "../protocol.js";
 try {
   const { values } = parseArgs({
     options: {
@@ -13,9 +13,9 @@ try {
   });
   const stateDir = textField(values["state-dir"], "state-dir", 4096);
   if (process.platform !== "linux" || !process.execve)
-    throw new PidError(
+    throw new HpiError(
       "unsupported_platform",
-      "PID currently requires Linux, Node >=22.19, and util-linux flock",
+      "Headless Pi currently requires Linux, Node >=22.19, and util-linux flock",
     );
   if (!values["lock-held"]) {
     const directory = await prepareRuntimeDirectory();

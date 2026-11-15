@@ -10,7 +10,7 @@ test(
   "native OpenAI OAuth reaches browser authorization with a stable persisted host ID",
   { timeout: 10000 },
   async () => {
-    const directory = await mkdtemp(join(tmpdir(), "pid-openai-auth-"));
+    const directory = await mkdtemp(join(tmpdir(), "hpi-openai-auth-"));
     const previous = process.env.XDG_RUNTIME_DIR;
     process.env.XDG_RUNTIME_DIR = join(directory, "run");
     const state = join(directory, "state");
@@ -41,7 +41,7 @@ test(
           );
           return error.code === "auth_cancelled";
         });
-        assert.equal(authorization.searchParams.get("agent_name_hint"), "PID");
+        assert.equal(authorization.searchParams.get("agent_name_hint"), "Headless Pi");
         const host = authorization.searchParams.get("ext_agent_host_id");
         assert.match(host, /^urn:uuid:[a-f0-9-]{36}$/);
         hosts.push(host);

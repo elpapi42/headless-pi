@@ -46,9 +46,9 @@ test(
       t.skip("No reachable user systemd manager");
       return;
     }
-    const directory = await mkdtemp(join(tmpdir(), "pid-systemd-"));
+    const directory = await mkdtemp(join(tmpdir(), "hpi-systemd-"));
     process.env.XDG_RUNTIME_DIR = join(directory, "run");
-    await mkdir(join(directory, "run", "pid"), {
+    await mkdir(join(directory, "run", "hpi"), {
       recursive: true,
       mode: 0o700,
     });
@@ -56,7 +56,7 @@ test(
     const marker = join(directory, "calls");
     const cwd = join(directory, "project");
     await mkdir(cwd);
-    const unit = `pid-test-${randomUUID().slice(0, 8)}.service`;
+    const unit = `hpi-test-${randomUUID().slice(0, 8)}.service`;
     const fixture = new URL("../fixtures/service-daemon.mjs", import.meta.url)
       .pathname;
     let client;
@@ -77,7 +77,7 @@ test(
           "--exclusive",
           "--nonblock",
           "--no-fork",
-          join(directory, "run", "pid", "daemon.lock"),
+          join(directory, "run", "hpi", "daemon.lock"),
           process.execPath,
           fixture,
           state,

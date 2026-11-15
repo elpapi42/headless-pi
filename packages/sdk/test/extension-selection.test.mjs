@@ -9,9 +9,9 @@ import { AgentDoc } from "@earendil-works/pi-durable";
 import { Runtime } from "../dist/daemon/harness.js";
 
 async function fixture(t) {
-  const cwd = await mkdtemp(join(tmpdir(), "pid-selection-"));
+  const cwd = await mkdtemp(join(tmpdir(), "hpi-selection-"));
   t.after(() => rm(cwd, { recursive: true, force: true }));
-  const directory = join(cwd, ".pid");
+  const directory = join(cwd, ".hpi");
   await mkdir(join(directory, "extensions"), { recursive: true });
   for (const [file, name] of [["a", "alpha"], ["b", "beta"], ["c", "optional"]]) {
     await writeFile(join(directory, "extensions", `${file}.mjs`), `
@@ -108,17 +108,17 @@ test("invalid config fails startup with its path, without affecting stopped meta
     await f.config(value);
     await assert.rejects(Runtime.open(f.file, f.spec, f.models), (error) => {
       assert.ok(["invalid_config", "unknown_extension"].includes(error.code));
-      assert.ok(error.message.includes(join(f.spec.cwd, ".pid", "config.json")));
+      assert.ok(error.message.includes(join(f.spec.cwd, ".hpi", "config.json")));
       return true;
     });
   }
-  await rm(join(f.spec.cwd, ".pid", "config.json"));
-  await mkdir(join(f.spec.cwd, ".pid", "config.json"));
+  await rm(join(f.spec.cwd, ".hpi", "config.json"));
+  await mkdir(join(f.spec.cwd, ".hpi", "config.json"));
   await assert.rejects(Runtime.open(f.file, f.spec, f.models), (error) => error.code === "invalid_config");
   const stopped = await Runtime.open(f.file, f.spec, f.models, {readOnly: true});
   try { assert.equal((await stopped.list()).items.length, 1); }
   finally { await stopped.close(); }
-  await rm(join(f.spec.cwd, ".pid", "config.json"), {recursive: true});
+  await rm(join(f.spec.cwd, ".hpi", "config.json"), {recursive: true});
   await f.config("{}");
   const reopened = await Runtime.open(f.file, f.spec, f.models);
   try { assert.deepEqual(await selected(reopened, (await reopened.list()).items[0].id), ["alpha", "beta", "optional"]); }

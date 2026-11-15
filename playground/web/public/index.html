@@ -3,13 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>PID playground</title>
+  <title>Headless Pi playground</title>
   <link rel="stylesheet" href="/style.css">
   <script type="module" src="/app.js"></script>
 </head>
 <body>
   <header class="topbar">
-    <a class="brand" href="/" aria-label="PID playground home"><span class="mark">p.</span> PID <span class="muted">/ playground</span></a>
+    <a class="brand" href="/" aria-label="Headless Pi playground home"><span class="mark">p.</span> Headless Pi <span class="muted">/ playground</span></a>
     <div class="topright"><span id="daemon-status" class="badge">Connecting</span><button id="refresh" class="quiet">Refresh</button></div>
   </header>
   <div id="error" class="error-banner" role="alert" hidden></div>
@@ -37,10 +37,10 @@
         <label class="sr-only" for="message">Message</label><textarea id="message" rows="3" placeholder="Send a message to the selected conversation…" disabled></textarea>
         <div class="composer-footer"><div><label for="delivery" class="muted">When busy</label> <select id="delivery" aria-label="When busy"><option value="follow-up">Queue follow-up</option><option value="steer">Steer</option><option value="reject">Reject</option></select></div><button id="send" class="primary" disabled>Send message <span aria-hidden="true">↑</span></button></div>
       </form>
-      <div id="receipt" class="receipt" role="status">Provider login stays in the CLI: pid auth login &lt;provider&gt;</div>
+      <div id="receipt" class="receipt" role="status">Provider login stays in the CLI: hpi auth login &lt;provider&gt;</div>
     </section>
   </main>
-  <dialog id="harness-dialog" aria-labelledby="harness-dialog-title"><form id="harness-form"><div class="dialog-heading"><h2 id="harness-dialog-title">Start a harness</h2><button type="button" class="icon-button close-dialog" aria-label="Close">×</button></div><p class="muted">Use a directory on this machine. Extensions load from its .pid/extensions folder.</p><label for="harness-path">Project directory</label><input id="harness-path" placeholder="/home/you/project" required><label for="harness-name">Name <span class="muted">optional</span></label><input id="harness-name" placeholder="my-project"><div class="dialog-actions"><button type="button" class="quiet close-dialog">Cancel</button><button class="primary">Start harness</button></div></form></dialog>
+  <dialog id="harness-dialog" aria-labelledby="harness-dialog-title"><form id="harness-form"><div class="dialog-heading"><h2 id="harness-dialog-title">Start a harness</h2><button type="button" class="icon-button close-dialog" aria-label="Close">×</button></div><p class="muted">Use a directory on this machine. Extensions load from its .hpi/extensions folder.</p><label for="harness-path">Project directory</label><input id="harness-path" placeholder="/home/you/project" required><label for="harness-name">Name <span class="muted">optional</span></label><input id="harness-name" placeholder="my-project"><div class="dialog-actions"><button type="button" class="quiet close-dialog">Cancel</button><button class="primary">Start harness</button></div></form></dialog>
   <dialog id="conversation-dialog" aria-labelledby="conversation-dialog-title"><form id="conversation-form"><div class="dialog-heading"><h2 id="conversation-dialog-title">New conversation</h2><button type="button" class="icon-button close-dialog" aria-label="Close">×</button></div><p id="conversation-hint" class="muted"></p><label for="model">Model <span id="model-note" class="muted"></span></label><input id="model" placeholder="provider/model" required><div id="fork-fields" hidden><label for="fork-at">Fork at entry <span class="muted">optional, latest by default</span></label><input id="fork-at" type="number" min="1" step="1"></div><div class="dialog-actions"><button type="button" class="quiet close-dialog">Cancel</button><button id="create-conversation" class="primary">Create conversation</button></div></form></dialog>
   <dialog id="compact-dialog" aria-labelledby="compact-dialog-title"><form id="compact-form"><div class="dialog-heading"><h2 id="compact-dialog-title">Compact context</h2><button type="button" class="icon-button close-dialog" aria-label="Close">×</button></div><label for="instructions">Summary instructions <span class="muted">optional</span></label><textarea id="instructions" rows="4" placeholder="Keep the key decisions and next steps."></textarea><div class="dialog-actions"><button type="button" class="quiet close-dialog">Cancel</button><button class="primary">Compact</button></div></form></dialog>
   <dialog id="destroy-dialog" aria-labelledby="destroy-dialog-title"><form id="destroy-form"><div class="dialog-heading"><h2 id="destroy-dialog-title">Destroy harness</h2><button type="button" class="icon-button close-dialog" aria-label="Close">×</button></div><p>Managed conversations and execution data will be deleted. Project files and shared credentials are preserved.</p><label for="destroy-confirm" id="destroy-label">Type the harness ID to confirm</label><input id="destroy-confirm" required autocomplete="off"><div class="dialog-actions"><button type="button" class="quiet close-dialog">Cancel</button><button class="danger">Destroy harness</button></div></form></dialog>

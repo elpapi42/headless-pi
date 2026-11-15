@@ -22,7 +22,7 @@ async function eventually(predicate) {
 }
 
 test("contextual CLI resolves local targets and explicit global targets without implicit lifecycle changes", { timeout: 30000 }, async () => {
-  const directory = await mkdtemp(join(tmpdir(), "pid-contextual-cli-"));
+  const directory = await mkdtemp(join(tmpdir(), "hpi-contextual-cli-"));
   const previous = process.env.XDG_RUNTIME_DIR;
   process.env.XDG_RUNTIME_DIR = join(directory, "run");
   const project = join(directory, "project");
@@ -98,7 +98,7 @@ test("contextual CLI resolves local targets and explicit global targets without 
     const other = await jsonAt(elsewhere, "harness", "start", "--name", "other");
     assert.equal((await jsonAt(elsewhere, "send", "Explicit overrides local", "-h", "worker", "-c", id, "--wait")).settlement.status, "done");
     const nonblocking = await runAt(elsewhere, "send", "Watch the explicit target", "-h", "worker", "-c", id, "--request-id", "watch-explicit-target");
-    assert.match(nonblocking.stdout, new RegExp(`accepted\\. Use pid watch -h worker -c ${id} to see live activity\\.`));
+    assert.match(nonblocking.stdout, new RegExp(`accepted\\. Use hpi watch -h worker -c ${id} to see live activity\\.`));
     assert.equal(nonblocking.stderr, "");
     await client.send(harness.id, conversation.id, "Watch the explicit target", { requestId: "watch-explicit-target", wait: true });
     assert.equal((await jsonAt(elsewhere, "harness", "stop", harness.id)).id, harness.id);

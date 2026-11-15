@@ -6,7 +6,7 @@ import type {
 } from "@earendil-works/pi-durable";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import type { Activity } from "../types.js";
-import { PidError, MAX_FRAME_BYTES } from "../protocol.js";
+import { HpiError, MAX_FRAME_BYTES } from "../protocol.js";
 import {
   ActivityStore,
   type Position,
@@ -22,7 +22,7 @@ export async function visibility(
 ): Promise<Rule[] | undefined> {
   if (conversationId === undefined) {
     if (tree)
-      throw new PidError(
+      throw new HpiError(
         "invalid_request",
         "Tree watching requires a conversationId",
       );
@@ -30,7 +30,7 @@ export async function visibility(
   }
   if (tree) {
     if (!(await storage.conversation(conversationId as ConversationId, context)))
-      throw new PidError(
+      throw new HpiError(
         "conversation_not_found",
         "Conversation does not exist in this harness",
       );
@@ -49,7 +49,7 @@ export async function visibility(
         );
         for (const child of page.items) {
           if (seen.has(child.id))
-            throw new PidError(
+            throw new HpiError(
               "history_corrupt",
               "Conversation ownership contains a cycle",
             );
@@ -70,7 +70,7 @@ export async function visibility(
   let max = Number.MAX_SAFE_INTEGER;
   while (current !== undefined) {
     if (rules.some((r) => r.conversationId === current))
-      throw new PidError(
+      throw new HpiError(
         "history_corrupt",
         "Conversation ancestry contains a cycle",
       );
@@ -79,7 +79,7 @@ export async function visibility(
       context,
     );
     if (!conversation)
-      throw new PidError(
+      throw new HpiError(
         "conversation_not_found",
         "Conversation does not exist in this harness",
       );
@@ -166,13 +166,13 @@ export async function historyPage(
           context,
         );
         if (!stored)
-          throw new PidError("history_corrupt", "Activity entry is missing");
+          throw new HpiError("history_corrupt", "Activity entry is missing");
         activities = entryActivities(stored.entry);
         entries.set(item.value.entryId, activities);
       }
       data = activities[item.position[2]];
       if (!data)
-        throw new PidError(
+        throw new HpiError(
           "history_corrupt",
           "Activity entry offset is missing",
         );
@@ -184,7 +184,7 @@ export async function historyPage(
     };
     const size = Buffer.byteLength(JSON.stringify(activity));
     if (size > MAX_FRAME_BYTES - 16384)
-      throw new PidError(
+      throw new HpiError(
         "activity_too_large",
         "Stored activity exceeds the transport frame limit",
       );

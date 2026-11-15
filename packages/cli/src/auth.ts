@@ -1,8 +1,8 @@
 import { createInterface } from "node:readline";
 import { Writable } from "node:stream";
 import { input, password, select } from "@inquirer/prompts";
-import { PidError } from "@elpapi42/pid-sdk";
-import type { AuthPrompt, Client } from "@elpapi42/pid-sdk";
+import { HpiError } from "@elpapi42/headless-pi-sdk";
+import type { AuthPrompt, Client } from "@elpapi42/headless-pi-sdk";
 import { authEvent, plain } from "./output.js";
 
 /** Piped machine input can arrive before the daemon's first prompt. */
@@ -28,7 +28,7 @@ class Answers {
         this.lines.length >= 128 ||
         this.bytes + Buffer.byteLength(value) > 1048576
       ) {
-        this.failure = new PidError(
+        this.failure = new HpiError(
           "input_too_large",
           "Authentication input exceeded its limit",
         );
@@ -49,7 +49,7 @@ class Answers {
     this.reader.on("close", () => {
       this.ended = true;
       this.waiting?.reject(
-        new PidError("input_closed", "Authentication input ended"),
+        new HpiError("input_closed", "Authentication input ended"),
       );
       this.waiting = undefined;
     });
@@ -63,19 +63,19 @@ class Answers {
       return value;
     }
     if (this.ended)
-      throw new PidError(
+      throw new HpiError(
         "input_closed",
         "Authentication requires newline-separated answers on stdin",
       );
     if (this.waiting)
-      throw new PidError(
+      throw new HpiError(
         "input_in_use",
         "Authentication prompts cannot share one pending input line",
       );
     return new Promise((resolve, reject) => {
       const cancel = () => {
         this.waiting = undefined;
-        reject(new PidError("auth_cancelled", "Authentication input canceled"));
+        reject(new HpiError("auth_cancelled", "Authentication input canceled"));
       };
       this.waiting = {
         resolve: (answer) => {
@@ -130,7 +130,7 @@ export async function login(
             return await answers.next(promptSignal);
           }
           if (!json && (!process.stdin.isTTY || !process.stderr.isTTY)) {
-            throw new PidError(
+            throw new HpiError(
               "interactive_input_required",
               "Login needs a terminal. For automation, use --json and pipe newline-separated answers through stdin",
             );
@@ -178,7 +178,7 @@ export async function login(
           if (!promptSignal.aborted)
             inputFailure =
               (error as Error).name === "ExitPromptError"
-                ? new PidError("auth_cancelled", "Authentication canceled")
+                ? new HpiError("auth_cancelled", "Authentication canceled")
                 : error;
           throw error;
         }

@@ -14,9 +14,9 @@ import { Runtime } from "../dist/daemon/harness.js";
 import { Activities } from "../dist/daemon/activities.js";
 
 async function project(t) {
-  const cwd = await mkdtemp(join(tmpdir(), "pid-extensions-"));
+  const cwd = await mkdtemp(join(tmpdir(), "hpi-extensions-"));
   t.after(() => rm(cwd, { recursive: true, force: true }));
-  const root = join(cwd, ".pid", "extensions");
+  const root = join(cwd, ".hpi", "extensions");
   async function write(path, content = "") {
     const file = join(root, path);
     await mkdir(dirname(file), { recursive: true });

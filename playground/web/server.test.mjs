@@ -7,17 +7,17 @@ import { once } from "node:events";
 import { request } from "node:http";
 import { createModels, fauxProvider, fauxAssistantMessage, fauxThinking, fauxToolCall } from "@earendil-works/pi-ai";
 import { Server } from "../../packages/sdk/dist/daemon/server.js";
-import { connect } from "@elpapi42/pid-sdk";
+import { connect } from "@elpapi42/headless-pi-sdk";
 import { startWeb } from "./server.mjs";
 
 test("web adapter manages real SDK resources, acknowledges live streams, and enforces local origins", { timeout: 20000 }, async () => {
-  const directory = await mkdtemp(join(tmpdir(), "pid-web-test-"));
+  const directory = await mkdtemp(join(tmpdir(), "hpi-web-test-"));
   const previous = process.env.XDG_RUNTIME_DIR;
   process.env.XDG_RUNTIME_DIR = join(directory, "run");
   const project = join(directory, "project");
-  await mkdir(join(project, ".pid", "extensions"), { recursive: true });
+  await mkdir(join(project, ".hpi", "extensions"), { recursive: true });
   await writeFile(join(project, "keep.txt"), "project data");
-  await writeFile(join(project, ".pid", "extensions", "echo.mjs"), `export default {name:"web-test", tools:[{name:"echo",description:"Echo",parameters:{type:"object",properties:{}},execute:async()=>({output:[{type:"text",text:"Tool result"},{type:"image",mimeType:"image/png",data:"aW1hZ2U="}]})}]};`);
+  await writeFile(join(project, ".hpi", "extensions", "echo.mjs"), `export default {name:"web-test", tools:[{name:"echo",description:"Echo",parameters:{type:"object",properties:{}},execute:async()=>({output:[{type:"text",text:"Tool result"},{type:"image",mimeType:"image/png",data:"aW1hZ2U="}]})}]};`);
   const models = createModels();
   const faux = fauxProvider(); models.setProvider(faux.provider);
   faux.setResponses([

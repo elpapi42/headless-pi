@@ -6,7 +6,7 @@ const exec = promisify(execFile);
 const cli = new URL("../dist/main.js", import.meta.url).pathname;
 const env = {
   ...process.env,
-  XDG_RUNTIME_DIR: "/tmp/no-pid-cli-test-daemon",
+  XDG_RUNTIME_DIR: "/tmp/no-hpi-cli-test-daemon",
   NO_COLOR: "1",
 };
 
@@ -19,7 +19,7 @@ test("help is readable, command-specific, and works without a daemon", async () 
     ["harness", "start", "--help"],
   ]) {
     const result = await exec(process.execPath, [cli, ...args], { env });
-    assert.match(result.stdout, /Usage: pid/);
+    assert.match(result.stdout, /Usage: hpi/);
     assert.equal(result.stderr, "");
     assert.ok(!result.stdout.includes("\u001b"));
   }
@@ -59,7 +59,7 @@ test("help and version support JSON with either flag order and every command acc
   ]) {
     const result = await exec(process.execPath, [cli, ...args], { env });
     const help = JSON.parse(result.stdout);
-    assert.equal(help.command, "pid");
+    assert.equal(help.command, "hpi");
     assert.equal(help.commands.length, 15);
     assert.equal(result.stderr, "");
   }
@@ -95,7 +95,7 @@ test("help and version support JSON with either flag order and every command acc
       { env },
     );
     const help = JSON.parse(result.stdout);
-    assert.equal(help.command, "pid " + command.join(" "));
+    assert.equal(help.command, "hpi " + command.join(" "));
     assert.ok(help.options.some((option) => option.flags === "--json"));
     assert.equal(result.stderr, "");
   }

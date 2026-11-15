@@ -1,6 +1,6 @@
 import { realpath } from "node:fs/promises";
-import { PidError } from "@elpapi42/pid-sdk";
-import type { Client, HarnessInfo } from "@elpapi42/pid-sdk";
+import { HpiError } from "@elpapi42/headless-pi-sdk";
+import type { Client, HarnessInfo } from "@elpapi42/headless-pi-sdk";
 import { shellArgument } from "./output.js";
 
 export type TargetOptions = { harness?: string; conversation?: number };
@@ -11,7 +11,7 @@ export function explicitTarget<T extends string | number>(
   target: "harness" | "conversation",
 ): T | undefined {
   if (positional !== undefined && option !== undefined && positional !== option)
-    throw new PidError(
+    throw new HpiError(
       "invalid_argument",
       `Conflicting ${target} targets. Specify one ${target}.`,
     );
@@ -22,7 +22,7 @@ export async function currentDirectory(): Promise<string> {
   try {
     return await realpath(process.cwd());
   } catch {
-    throw new PidError(
+    throw new HpiError(
       "invalid_cwd",
       "Cannot resolve the current directory. Change directory or provide an explicit harness.",
     );
@@ -45,13 +45,13 @@ export async function resolveHarness(
     ({ id, name, cwd }: HarnessInfo) => ({ id, ...(name ? { name } : {}), cwd }),
   );
   const selector = usage.startsWith("harness ") ? "" : "-h ";
-  const example = `pid ${usage} ${selector}${candidates[0] ? shellArgument(candidates[0].id) : "<id|name>"}`;
+  const example = `hpi ${usage} ${selector}${candidates[0] ? shellArgument(candidates[0].id) : "<id|name>"}`;
   const choices = candidates.length
     ? ` Available harnesses: ${candidates.map((item) => `${item.id}${item.name ? ` (${item.name})` : ""}`).join(", ")}.`
     : "";
-  throw new PidError(
+  throw new HpiError(
     matches.length ? "harness_ambiguous" : "harness_context_missing",
-    `${matches.length ? "Multiple harnesses are registered" : "No harness is registered"} for ${cwd}.${choices} Choose explicitly: ${example}${matches.length ? "" : ". To start one here: pid harness start"}`,
+    `${matches.length ? "Multiple harnesses are registered" : "No harness is registered"} for ${cwd}.${choices} Choose explicitly: ${example}${matches.length ? "" : ". To start one here: hpi harness start"}`,
     { cwd, candidates, example },
   );
 }
@@ -75,9 +75,9 @@ export async function resolveConversation(
   } while (candidates.length < 2 && cursor);
   if (candidates.length === 1 && !cursor) return candidates[0]!;
   const example = candidates.length
-    ? `pid ${usage} -h ${shellArgument(harness)} -c ${candidates[0]}`
-    : `pid conversation create -h ${shellArgument(harness)} --model <provider/model>`;
-  throw new PidError(
+    ? `hpi ${usage} -h ${shellArgument(harness)} -c ${candidates[0]}`
+    : `hpi conversation create -h ${shellArgument(harness)} --model <provider/model>`;
+  throw new HpiError(
     candidates.length ? "conversation_ambiguous" : "conversation_context_missing",
     candidates.length
       ? `Harness ${harness} has multiple conversations (${candidates.join(", ")}${cursor ? ", ..." : ""}). Choose explicitly: ${example}`

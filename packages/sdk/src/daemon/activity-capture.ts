@@ -13,7 +13,9 @@ import { apply } from "@earendil-works/chord/delta";
 import type { ActivityData } from "../types.js";
 import { entryActivities, toolResultActivities } from "./activities.js";
 import { ActivityStore, type CapturedItem } from "./activity-store.js";
-const OUTBOX = "pid.activity.outbox";
+const OUTBOX = "hpi.activity.outbox";
+// Documents written before the rename from PID. Recovery still drains them; nothing new is written under this kind.
+const LEGACY_OUTBOX = "pid.activity.outbox";
 function references(entry: EntryRecord): CapturedItem[] {
   return entryActivities(entry).map((_, offset) => ({
     recordId: entry.id,
@@ -41,27 +43,30 @@ export class ActivityCapture {
   async recover(): Promise<void> {
     this.store.meta(this.harness);
     let cursor: Cursor | undefined;
-    do {
-      const page = await this.raw.scanDocuments(
-        { scope: { kind: "session" }, kind: OUTBOX, at: "current" },
-        64,
-        cursor,
-        context,
-      );
-      for (const record of page.items) {
-        const doc = await this.raw.document(record.id, "current", context);
-        if (!doc || !Array.isArray(doc.value.items))
-          throw new Error("Invalid activity outbox");
-        await this.store.ingest(
-          this.harness,
-          record.createdAt,
-          doc.value.items as unknown as CapturedItem[],
+    for (const kind of [LEGACY_OUTBOX, OUTBOX]) {
+      cursor = undefined;
+      do {
+        const page = await this.raw.scanDocuments(
+          { scope: { kind: "session" }, kind, at: "current" },
+          64,
+          cursor,
+          context,
         );
-        // Durable removes the retired payload, but retains a small document lifecycle record.
-        await this.retire(record.id);
-      }
-      cursor = page.next;
-    } while (cursor);
+        for (const record of page.items) {
+          const doc = await this.raw.document(record.id, "current", context);
+          if (!doc || !Array.isArray(doc.value.items))
+            throw new Error("Invalid activity outbox");
+          await this.store.ingest(
+            this.harness,
+            record.createdAt,
+            doc.value.items as unknown as CapturedItem[],
+          );
+          // Durable removes the retired payload, but retains a small document lifecycle record.
+          await this.retire(record.id);
+        }
+        cursor = page.next;
+      } while (cursor);
+    }
     cursor = undefined;
     do {
       const page = await this.raw.scanConversations(

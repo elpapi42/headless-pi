@@ -31,7 +31,7 @@ test(
   "human CLI lifecycle, conversation controls, and concurrent human/JSON watch work through the SDK",
   { timeout: 20000 },
   async () => {
-    const directory = await mkdtemp(join(tmpdir(), "pid-human-cli-"));
+    const directory = await mkdtemp(join(tmpdir(), "hpi-human-cli-"));
     const previous = process.env.XDG_RUNTIME_DIR;
     process.env.XDG_RUNTIME_DIR = join(directory, "run");
     const project = join(directory, "project");
@@ -84,7 +84,7 @@ test(
             "faux/faux-1",
           )
         ).stdout,
-        /Send a message: pid send 'Your message' -h worker -c/,
+        /Send a message: hpi send 'Your message' -h worker -c/,
       );
       const conversation = (await client.conversations.list("worker")).items[0];
       const watching = [];
@@ -187,7 +187,7 @@ test(
       assert.ok(page.next);
       assert.match(
         (await run("conversation", "list", "-h", "worker", "--limit", "1")).stdout,
-        /More: pid conversation list -h worker --cursor/,
+        /More: hpi conversation list -h worker --cursor/,
       );
       assert.match(
         (await run("compact", "-h", "worker", "-c", String(conversation.id), "--wait"))

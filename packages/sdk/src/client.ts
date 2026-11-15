@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { Dealer } from "zeromq";
 import { endpoint, validateEndpoint } from "./paths.js";
-import { decode, encode, PidError, VERSION } from "./protocol.js";
+import { decode, encode, HpiError, VERSION } from "./protocol.js";
 import type { Command, Frame } from "./protocol.js";
 import type {
   Activity,
@@ -70,7 +70,7 @@ class Subscription implements ActivitySubscription {
   }
   [Symbol.asyncIterator](): AsyncIterator<Activity> {
     if (this.consumed)
-      throw new PidError(
+      throw new HpiError(
         "subscription_in_use",
         "A subscription supports one iterator",
       );
@@ -137,7 +137,7 @@ export class Connection implements Client {
       >("health", {}, 4000)
         .then((info) => {
           if (info.clientSessionId !== this.session)
-            throw new PidError(
+            throw new HpiError(
               "connection_lost",
               "Daemon ended this client session; reconnect and subscribe again",
             );
@@ -157,9 +157,9 @@ export class Connection implements Client {
     id = randomUUID(),
   ): Promise<T> {
     if (this.closed)
-      throw new PidError("client_closed", "The SDK client is closed");
+      throw new HpiError("client_closed", "The SDK client is closed");
     if (this.pending.size >= 128)
-      throw new PidError("request_limit", "Too many outstanding requests");
+      throw new HpiError("request_limit", "Too many outstanding requests");
     const body = encode({
       v: VERSION,
       id,
@@ -195,7 +195,7 @@ export class Connection implements Client {
       });
     return promise;
   }
-  private uncertain(item: Pending, message: string): PidError {
+  private uncertain(item: Pending, message: string): HpiError {
     if (
       [
         "health",
@@ -206,8 +206,8 @@ export class Connection implements Client {
         "watch.next",
       ].includes(item.command)
     )
-      return new PidError("daemon_unavailable", message);
-    return new PidError(
+      return new HpiError("daemon_unavailable", message);
+    return new HpiError(
       "delivery_uncertain",
       message,
       item.command === "send" || (item.command === "conversation.create" && item.args.requestId !== undefined)
@@ -224,9 +224,9 @@ export class Connection implements Client {
           typeof value.instance !== "string" ||
           typeof value.type !== "string"
         )
-          throw new PidError("protocol_mismatch", "Invalid PID response");
+          throw new HpiError("protocol_mismatch", "Invalid Headless Pi response");
         if (this.instance && value.instance !== this.instance)
-          throw new PidError(
+          throw new HpiError(
             "daemon_restarted",
             "Daemon changed; reconnect and subscribe again",
           );
@@ -238,7 +238,7 @@ export class Connection implements Client {
           clearTimeout(item.timer);
           if (frame.error)
             item.reject(
-              new PidError(
+              new HpiError(
                 frame.error.code,
                 frame.error.message,
                 frame.error.details,
@@ -252,7 +252,7 @@ export class Connection implements Client {
           this.streams.delete(frame.subscriptionId);
           stream?.end(
             frame.error
-              ? new PidError(frame.error.code, frame.error.message)
+              ? new HpiError(frame.error.code, frame.error.message)
               : undefined,
           );
         } else if (frame.type === "auth.event")
@@ -286,7 +286,7 @@ export class Connection implements Client {
       }
       if (!this.closed)
         this.fail(
-          new PidError(
+          new HpiError(
             "connection_lost",
             "Daemon connection ended; reconnect and subscribe again",
           ),
@@ -300,7 +300,7 @@ export class Connection implements Client {
       for await (const event of this.socket.events) {
         if (event.type === "disconnect" && !this.closed) {
           this.fail(
-            new PidError(
+            new HpiError(
               "connection_lost",
               "Daemon disconnected; reconnect and subscribe again",
             ),
@@ -319,7 +319,7 @@ export class Connection implements Client {
     const failure =
       error instanceof Error
         ? error
-        : new PidError("connection_lost", "Daemon connection lost");
+        : new HpiError("connection_lost", "Daemon connection lost");
     for (const item of this.pending.values()) {
       clearTimeout(item.timer);
       item.reject(
@@ -343,7 +343,7 @@ export class Connection implements Client {
     await this.rpc("unwatch", { all: true }, 1000).catch(() => {});
     for (const stream of this.streams.values()) stream.end();
     this.streams.clear();
-    this.fail(new PidError("client_closed", "The SDK client is closed"));
+    this.fail(new HpiError("client_closed", "The SDK client is closed"));
   }
   readonly harnesses: Client["harnesses"] = {
     start: (ref, options = {}) =>
@@ -414,7 +414,7 @@ export class Connection implements Client {
   readonly auth: Client["auth"] = {
     login: async (provider, interaction) => {
       if (interaction.signal?.aborted)
-        throw new PidError("auth_cancelled", "Authentication cancelled");
+        throw new HpiError("auth_cancelled", "Authentication cancelled");
       const id = randomUUID();
       this.interactions.set(id, interaction);
       const cancel = () => {

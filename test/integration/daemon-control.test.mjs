@@ -13,29 +13,29 @@ const execute = promisify(execFile);
 const cli = new URL("../../packages/cli/dist/main.js", import.meta.url).pathname;
 
 test("SDK and CLI uninstall the service, preserve data, retry partial cleanup, and restart only a managed installation", {timeout: 45000}, async () => {
-  const directory = await mkdtemp(join(tmpdir(), "pid-daemon-control-"));
-  const keys = ["XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "PATH", "PID_CONTROL_LOG", "PID_CONTROL_STATE", "PID_CONTROL_PID", "PID_CONTROL_FAIL"];
+  const directory = await mkdtemp(join(tmpdir(), "hpi-daemon-control-"));
+  const keys = ["XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "PATH", "HPI_CONTROL_LOG", "HPI_CONTROL_STATE", "HPI_CONTROL_PID", "HPI_CONTROL_FAIL"];
   const previous = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
   process.env.XDG_RUNTIME_DIR = join(directory, "run");
   process.env.XDG_CONFIG_HOME = join(directory, "config");
-  process.env.PID_CONTROL_LOG = join(directory, "commands.jsonl");
-  process.env.PID_CONTROL_STATE = join(directory, "service.json");
-  process.env.PID_CONTROL_PID = String(process.pid);
+  process.env.HPI_CONTROL_LOG = join(directory, "commands.jsonl");
+  process.env.HPI_CONTROL_STATE = join(directory, "service.json");
+  process.env.HPI_CONTROL_PID = String(process.pid);
   const bin = join(directory, "bin");
   await mkdir(bin);
   process.env.PATH = bin + ":" + process.env.PATH;
-  const file = join(directory, "config", "systemd", "user", "pid.service");
-  const enabled = join(directory, "config", "systemd", "user", "default.target.wants", "pid.service");
+  const file = join(directory, "config", "systemd", "user", "hpi.service");
+  const enabled = join(directory, "config", "systemd", "user", "default.target.wants", "hpi.service");
   const script = `#!/usr/bin/env node
 const fs = require('node:fs'); const path = require('node:path');
 const args = process.argv.slice(2); const program = path.basename(process.argv[1]);
-fs.appendFileSync(process.env.PID_CONTROL_LOG, JSON.stringify({program,args})+'\\n');
+fs.appendFileSync(process.env.HPI_CONTROL_LOG, JSON.stringify({program,args})+'\\n');
 if(program==='loginctl') {console.log('yes'); process.exit(0);}
-const file = path.join(process.env.XDG_CONFIG_HOME,'systemd/user/pid.service');
-const enabled = path.join(path.dirname(file),'default.target.wants/pid.service');
+const file = path.join(process.env.XDG_CONFIG_HOME,'systemd/user/hpi.service');
+const enabled = path.join(path.dirname(file),'default.target.wants/hpi.service');
 let state = {LoadState:'not-found',ActiveState:'inactive',MainPID:'0',FragmentPath:'',UnitFileState:''};
-try {state=JSON.parse(fs.readFileSync(process.env.PID_CONTROL_STATE,'utf8'));} catch {}
-const fail=process.env.PID_CONTROL_FAIL;
+try {state=JSON.parse(fs.readFileSync(process.env.HPI_CONTROL_STATE,'utf8'));} catch {}
+const fail=process.env.HPI_CONTROL_FAIL;
 if(args.includes(fail) || (fail==='reload-after-unlink' && args.includes('daemon-reload') && !fs.existsSync(file))) process.exit(1);
 if(args.includes('daemon-reload')) {
   state.LoadState=fs.existsSync(file)?'loaded':'not-found';
@@ -45,15 +45,15 @@ if(args.includes('daemon-reload')) {
 if(args.includes('enable')) {
   fs.mkdirSync(path.dirname(enabled),{recursive:true});
   if(!fs.existsSync(enabled)) fs.symlinkSync(file,enabled);
-  state.UnitFileState='enabled'; state.ActiveState='active'; state.MainPID=process.env.PID_CONTROL_PID;
+  state.UnitFileState='enabled'; state.ActiveState='active'; state.MainPID=process.env.HPI_CONTROL_PID;
 }
-if(args.includes('restart')) {state.ActiveState='active'; state.MainPID=process.env.PID_CONTROL_PID;}
+if(args.includes('restart')) {state.ActiveState='active'; state.MainPID=process.env.HPI_CONTROL_PID;}
 if(args.includes('disable')) {
   fs.rmSync(enabled,{force:true}); state.UnitFileState='disabled';
   if(args.includes('--now') && fail!=='ignore-stop') {state.ActiveState='inactive'; state.MainPID='0';}
 }
 if(args.includes('reset-failed')) state.ActiveState='inactive';
-fs.writeFileSync(process.env.PID_CONTROL_STATE,JSON.stringify(state));
+fs.writeFileSync(process.env.HPI_CONTROL_STATE,JSON.stringify(state));
 if(args.includes('show')) {
   for(const [key,value] of Object.entries(state)) console.log(key+'='+value);
   if(state.LoadState==='not-found') process.exit(4);
@@ -61,7 +61,7 @@ if(args.includes('show')) {
 `;
   for (const program of ["systemctl", "loginctl"])
     await writeFile(join(bin, program), script, {mode: 0o755});
-  const commands = async () => (await readFile(process.env.PID_CONTROL_LOG, "utf8")).trim().split("\n").filter(Boolean).map((line) => JSON.parse(line));
+  const commands = async () => (await readFile(process.env.HPI_CONTROL_LOG, "utf8")).trim().split("\n").filter(Boolean).map((line) => JSON.parse(line));
   const run = (...args) => execute(process.execPath, [cli, "daemon", ...args], {env: process.env});
   const stateDir = join(directory, "custom state");
   let server;
@@ -81,24 +81,24 @@ if(args.includes('show')) {
     assert.equal(restarted.stderr, "");
     assert.match((await run("restart")).stdout, /Daemon restarted/);
     assert.ok(!(await commands()).slice(offset).some((item) => item.program === "loginctl" || item.args.includes("enable")));
-    process.env.PID_CONTROL_PID = String(process.pid + 1);
+    process.env.HPI_CONTROL_PID = String(process.pid + 1);
     await assert.rejects(restartDaemon({timeoutMs: 3000}), (error) => error.code === "daemon_not_ready");
-    process.env.PID_CONTROL_PID = String(process.pid);
+    process.env.HPI_CONTROL_PID = String(process.pid);
     await restartDaemon();
-    process.env.PID_CONTROL_FAIL = "ignore-stop";
+    process.env.HPI_CONTROL_FAIL = "ignore-stop";
     await assert.rejects(stopDaemon(), (error) => error.code === "daemon_still_running");
     assert.equal(await readFile(file, "utf8"), unit);
-    delete process.env.PID_CONTROL_FAIL;
+    delete process.env.HPI_CONTROL_FAIL;
     await server.close();
     server = undefined;
-    process.env.PID_CONTROL_FAIL = "disable";
+    process.env.HPI_CONTROL_FAIL = "disable";
     await assert.rejects(stopDaemon(), (error) => error.code === "service_setup_failed");
     assert.equal(await readFile(file, "utf8"), unit);
-    delete process.env.PID_CONTROL_FAIL;
-    process.env.PID_CONTROL_FAIL = "reload-after-unlink";
+    delete process.env.HPI_CONTROL_FAIL;
+    process.env.HPI_CONTROL_FAIL = "reload-after-unlink";
     await assert.rejects(stopDaemon(), (error) => error.code === "service_setup_failed");
     await assert.rejects(access(file));
-    delete process.env.PID_CONTROL_FAIL;
+    delete process.env.HPI_CONTROL_FAIL;
     assert.deepEqual(JSON.parse((await run("stop", "--json")).stdout), {stopped: true});
     assert.match((await run("stop")).stdout, /uninstalled/);
     await assert.rejects(lstat(enabled));
@@ -110,7 +110,7 @@ if(args.includes('show')) {
     await assert.rejects(lstat(enabled));
     assert.ok(!(await commands()).some((item) => item.args.includes("disable-linger")));
 
-    // Never remove an unrelated file, a symlink, or a different unit loaded under PID's name.
+    // Never remove an unrelated file, a symlink, or a different unit loaded under Headless Pi's name.
     const unrelated = "[Unit]\nDescription=Unrelated service\n";
     await writeFile(file, unrelated);
     for (const operation of [stopDaemon, restartDaemon])
@@ -127,7 +127,7 @@ if(args.includes('show')) {
     assert.equal(await readFile(other, "utf8"), unit);
     await rm(file);
     await writeFile(file, unit);
-    await writeFile(process.env.PID_CONTROL_STATE, JSON.stringify({LoadState: "loaded", ActiveState: "active", MainPID: "42", FragmentPath: other, UnitFileState: "enabled"}));
+    await writeFile(process.env.HPI_CONTROL_STATE, JSON.stringify({LoadState: "loaded", ActiveState: "active", MainPID: "42", FragmentPath: other, UnitFileState: "enabled"}));
     await assert.rejects(stopDaemon(), (error) => error.code === "service_conflict");
     await assert.rejects(restartDaemon(), (error) => error.code === "service_conflict");
     for (const options of [{stateDir}, {timeoutMs: 0}, {timeoutMs: -1}])

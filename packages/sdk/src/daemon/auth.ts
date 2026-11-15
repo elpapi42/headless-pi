@@ -3,7 +3,7 @@ import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { Credential, CredentialStore } from "@earendil-works/pi-ai";
 import { atomicWrite, privateDirectory } from "../paths.js";
-import { PidError } from "../protocol.js";
+import { HpiError } from "../protocol.js";
 /** One daemon owns this store. Provider refresh and login share the same queue. */
 export class Credentials implements CredentialStore {
   private tails = new Map<string, Promise<unknown>>();
@@ -12,7 +12,7 @@ export class Credentials implements CredentialStore {
     return new Credentials(await privateDirectory(directory));
   }
   deviceId(): Promise<string> {
-    return this.serial("pid:device-id", async () => {
+    return this.serial("hpi:device-id", async () => {
       const file = join(this.directory, ".device-id");
       let value: string;
       try {
@@ -27,7 +27,7 @@ export class Credentials implements CredentialStore {
           value,
         )
       ) {
-        throw new PidError(
+        throw new HpiError(
           "invalid_device_id",
           "The saved provider-login device ID is invalid",
         );

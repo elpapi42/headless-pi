@@ -16,8 +16,8 @@ import { Runtime } from "../dist/daemon/harness.js";
 import { Activities } from "../dist/daemon/activities.js";
 
 test("native conversations, extension tools, flat committed activities, deduplication, forks and stopped reads", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "pid-native-"));
-  const extensions = join(directory, ".pid", "extensions");
+  const directory = await mkdtemp(join(tmpdir(), "hpi-native-"));
+  const extensions = join(directory, ".hpi", "extensions");
   await mkdir(extensions, { recursive: true });
   await writeFile(
     join(extensions, "echo.ts"),
@@ -109,10 +109,10 @@ test("native conversations, extension tools, flat committed activities, deduplic
 });
 
 test("native nested calls, image parts, truncation and redacted thinking produce only flat supported activity fields", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "pid-activity-"));
-  await mkdir(join(directory, ".pid", "extensions"), { recursive: true });
+  const directory = await mkdtemp(join(tmpdir(), "hpi-activity-"));
+  await mkdir(join(directory, ".hpi", "extensions"), { recursive: true });
   await writeFile(
-    join(directory, ".pid", "extensions", "nested.mjs"),
+    join(directory, ".hpi", "extensions", "nested.mjs"),
     `
 export default {name:"nested", tools:[
   {name:"outer",description:"Call another tool",parameters:{type:"object"},execute:async(args,api,context)=>{

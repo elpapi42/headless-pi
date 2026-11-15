@@ -13,7 +13,7 @@ import { failure } from "../dist/output.js";
 
 async function directory(t) {
   const previous = process.cwd();
-  const root = await mkdtemp(join(tmpdir(), "pid-cli-targets-"));
+  const root = await mkdtemp(join(tmpdir(), "hpi-cli-targets-"));
   t.after(async () => {
     process.chdir(previous);
     await rm(root, { recursive: true, force: true });
@@ -54,7 +54,7 @@ test("directory inference uses canonical exact matches, includes stopped harness
   await assert.rejects(resolveHarness(client, undefined, "harness destroy"), (error) => {
     assert.equal(error.code, "harness_ambiguous");
     assert.deepEqual(error.details.candidates.map((item) => item.id), ["abc123", "def456"]);
-    assert.match(error.message, /pid harness destroy abc123/);
+    assert.match(error.message, /hpi harness destroy abc123/);
     return true;
   });
   await mkdir(join(cwd, "child"));
@@ -73,7 +73,7 @@ test("conversation inference reads at most two records, follows pagination, and 
   await assert.rejects(resolveConversation(client, "worker", undefined, "send 'Hello'"), (error) => {
     assert.equal(error.code, "conversation_context_missing");
     assert.deepEqual(error.details.candidates, []);
-    assert.match(error.details.example, /pid conversation create -h worker --model/);
+    assert.match(error.details.example, /hpi conversation create -h worker --model/);
     return true;
   });
   pages = [{ items: [{ id: 2 }] }];
@@ -83,7 +83,7 @@ test("conversation inference reads at most two records, follows pagination, and 
     assert.equal(error.code, "conversation_ambiguous");
     assert.deepEqual(error.details.candidates, [2, 8]);
     assert.equal(error.details.more, true);
-    assert.match(error.details.example, /pid compact -h worker -c 2/);
+    assert.match(error.details.example, /hpi compact -h worker -c 2/);
     return true;
   });
   assert.deepEqual(requests.slice(-2), [

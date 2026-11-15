@@ -8,7 +8,7 @@ import type {
   ErrorInfo,
   HarnessInfo,
   SendReceipt,
-} from "@elpapi42/pid-sdk";
+} from "@elpapi42/headless-pi-sdk";
 
 /** Agent and project text must not control the user's terminal. JSON keeps the original data. */
 export function plain(value: unknown): string {
@@ -42,7 +42,7 @@ export function table(headers: string[], rows: unknown[][]): string {
     .join("\n");
 }
 export function harnessList(items: HarnessInfo[]): string {
-  if (!items.length) return "No harnesses. Start one with: pid harness start";
+  if (!items.length) return "No harnesses. Start one with: hpi harness start";
   const errors = items.some((item) => item.error);
   return table(
     [
@@ -93,7 +93,7 @@ export function conversations(page: ConversationPage, ref: string): string {
   return (
     body +
     (page.next
-      ? `\nMore: pid conversation list -h ${plain(shellArgument(ref))} --cursor ${plain(shellArgument(page.next))}`
+      ? `\nMore: hpi conversation list -h ${plain(shellArgument(ref))} --cursor ${plain(shellArgument(page.next))}`
       : "")
   );
 }
@@ -104,7 +104,7 @@ export function sent(
 ): string {
   const identity = `Submission ${receipt.submissionId} (request ${plain(receipt.requestId)})`;
   if (!receipt.settlement)
-    return `${identity} accepted. Use pid watch -h ${plain(shellArgument(harness))} -c ${conversation} to see live activity.`;
+    return `${identity} accepted. Use hpi watch -h ${plain(shellArgument(harness))} -c ${conversation} to see live activity.`;
   return receipt.settlement.status === "done"
     ? `${identity} completed.`
     : `${identity} ended without an answer: ${plain(receipt.settlement.reason)}.`;
@@ -156,24 +156,24 @@ export function authEvent(event: AuthEvent): string {
 }
 export function failure(detail: ErrorInfo): string {
   const hints: Record<string, string> = {
-    daemon_unavailable: "Start the daemon with: pid daemon start",
+    daemon_unavailable: "Start the daemon with: hpi daemon start",
     connection_lost:
       "Reconnect to the daemon. Accepted work can still be running.",
     daemon_restarted:
       "Run the command again to reconnect. Use the same request ID when retrying a message.",
-    harness_not_found: "List registered harnesses with: pid harness list",
-    harness_stopped: "Start the harness with: pid harness start <id|name>",
+    harness_not_found: "List registered harnesses with: hpi harness list",
+    harness_stopped: "Start the harness with: hpi harness start <id|name>",
     harness_destroying:
-      "Deletion is pending. Inspect the harness with: pid harness list",
+      "Deletion is pending. Inspect the harness with: hpi harness list",
     reconcile_failed:
-      "Desired state remains saved. Inspect progress with: pid harness list",
+      "Desired state remains saved. Inspect progress with: hpi harness list",
     model_required:
       "Use --model <provider/model>, or --fork <conversation> to inherit a model.",
-    invalid_argument: "Run pid <command> --help for usage and examples.",
-    unknown_command: "Run pid --help to see available commands.",
+    invalid_argument: "Run hpi <command> --help for usage and examples.",
+    unknown_command: "Run hpi --help to see available commands.",
     activity_overflow:
-      "Subscribe again with pid watch. Activity has no replay.",
-    auth_failed: "Check the provider and try pid auth login <provider> again.",
+      "Subscribe again with hpi watch. Activity has no replay.",
+    auth_failed: "Check the provider and try hpi auth login <provider> again.",
   };
   const request =
     detail.code === "delivery_uncertain" &&

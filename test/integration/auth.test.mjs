@@ -15,7 +15,7 @@ test(
   "TTY authentication supports Inquirer human prompts and clean structured JSON without leaking secrets",
   { timeout: 15000 },
   async () => {
-    const directory = await mkdtemp(join(tmpdir(), "pid-tty-auth-"));
+    const directory = await mkdtemp(join(tmpdir(), "hpi-tty-auth-"));
     const previous = process.env.XDG_RUNTIME_DIR;
     process.env.XDG_RUNTIME_DIR = join(directory, "run");
     const credentials = await Credentials.open(
@@ -35,7 +35,7 @@ test(
           name: "Test OAuth",
           async login(interaction, options) {
             assert.match(options.getDeviceId(), /^[a-f0-9-]{36}$/);
-            assert.equal(options.agentName, "PID");
+            assert.equal(options.agentName, "Headless Pi");
             if (callback) {
               const browser = new AbortController();
               const pending = interaction.prompt({
@@ -123,7 +123,7 @@ test(
   "provider-owned authentication, secret-safe JSON CLI, cancellation and serialized persistent credentials",
   { timeout: 20000 },
   async () => {
-    const directory = await mkdtemp(join(tmpdir(), "pid-auth-"));
+    const directory = await mkdtemp(join(tmpdir(), "hpi-auth-"));
     const previous = process.env.XDG_RUNTIME_DIR;
     process.env.XDG_RUNTIME_DIR = join(directory, "run");
     const credentials = await Credentials.open(

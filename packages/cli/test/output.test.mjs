@@ -13,7 +13,7 @@ test("nonblocking send guidance quotes its explicit target and removes terminal 
   const receipt = { submissionId: 3, requestId: "request-1" };
   assert.equal(
     sent(receipt, "worker's workspace", 7),
-    `Submission 3 (request request-1) accepted. Use pid watch -h 'worker'\\''s workspace' -c 7 to see live activity.`,
+    `Submission 3 (request request-1) accepted. Use hpi watch -h 'worker'\\''s workspace' -c 7 to see live activity.`,
   );
   assert.ok(!sent(receipt, "worker\u001b[31m", 7).includes("\u001b"));
 });
@@ -101,14 +101,14 @@ test("human metadata keeps desired state, errors, pagination, and recovery guida
   assert.match(text, /DESIRED.*ACTUAL/);
   assert.match(text, /running.*error.*Database unavailable/);
   assert.ok(!text.includes("\nforged-row"));
-  assert.match(harnessList([]), /pid harness start/);
+  assert.match(harnessList([]), /hpi harness start/);
   assert.match(
     conversations({ items: [], next: "cursor" }, "a'; echo unsafe"),
     /--cursor cursor/,
   );
   assert.match(
     failure({ code: "daemon_unavailable", message: "No daemon" }),
-    /pid daemon start/,
+    /hpi daemon start/,
   );
   assert.match(
     failure({

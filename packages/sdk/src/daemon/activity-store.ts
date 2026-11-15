@@ -3,7 +3,7 @@ import { open } from "lmdb";
 import type { RootDatabase, Database } from "lmdb";
 import type { ActivityData } from "../types.js";
 export type EntryRef = { conversationId: number; entryId: number };
-import { PidError } from "../protocol.js";
+import { HpiError } from "../protocol.js";
 
 export type Position = [number, number, number];
 export type HistoryItem = EntryRef | ActivityData;
@@ -66,7 +66,7 @@ export class ActivityStore {
         const key: Key = [harness, commit, item.recordId, item.offset];
         const existing = this.items.get(key);
         if (existing && JSON.stringify(existing) !== JSON.stringify(item.value))
-          throw new PidError(
+          throw new HpiError(
             "history_conflict",
             "Activity normalization changed at an existing position",
           );
@@ -146,7 +146,7 @@ export class ActivityStore {
       if (!this.items.get([harness, ...position])) throw new Error();
       return position;
     } catch {
-      throw new PidError(
+      throw new HpiError(
         "invalid_cursor",
         "Activity cursor is unavailable or belongs to another stream",
       );

@@ -31,7 +31,7 @@ test(
   "real ZeroMQ multi-client flow, JSON CLI, live-only watch, per-conversation models and restart reconciliation",
   { timeout: 30000 },
   async () => {
-    const directory = await mkdtemp(join(tmpdir(), "pid-integration-"));
+    const directory = await mkdtemp(join(tmpdir(), "hpi-integration-"));
     const previous = process.env.XDG_RUNTIME_DIR;
     process.env.XDG_RUNTIME_DIR = join(directory, "run");
     const cwd = join(directory, "project");

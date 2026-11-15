@@ -12,7 +12,7 @@ import {
   MAX_QUEUE_ITEMS,
   optionalBoolean,
   parseRequest,
-  PidError,
+  HpiError,
   textField,
   VERSION,
 } from "../protocol.js";
@@ -163,7 +163,7 @@ export class Server {
     let peer = this.peers.get(key);
     if (!peer) {
       if (this.peers.size >= 128)
-        throw new PidError("client_limit", "Too many connected clients");
+        throw new HpiError("client_limit", "Too many connected clients");
       peer = {
         key,
         route,
@@ -332,13 +332,13 @@ export class Server {
   }> {
     const provider = textField(request.args.provider, "provider", 128);
     if (this.logins.size >= 16)
-      throw new PidError(
+      throw new HpiError(
         "auth_limit",
         "Too many active authentication sessions",
       );
     const registered = this.models.getProvider(provider);
     if (!registered)
-      throw new PidError("provider_not_found", "Provider is not supported");
+      throw new HpiError("provider_not_found", "Provider is not supported");
     const abort = new AbortController();
     this.logins.set(request.id, { peer, abort });
     const prompt = async (
@@ -347,7 +347,7 @@ export class Server {
       const promptId = randomUUID();
       const { signal, ...wire } = native;
       if (abort.signal.aborted || signal?.aborted)
-        throw new PidError("auth_cancelled", "Authentication cancelled");
+        throw new HpiError("auth_cancelled", "Authentication cancelled");
       return new Promise<string>((resolve, reject) => {
         const cancel = () => {
           this.send(peer, {
@@ -355,7 +355,7 @@ export class Server {
             id: request.id,
             promptId,
           });
-          finish(new PidError("auth_cancelled", "Authentication cancelled"));
+          finish(new HpiError("auth_cancelled", "Authentication cancelled"));
         };
         const finish = (error?: unknown, answer?: string) => {
           this.prompts.delete(promptId);
@@ -368,7 +368,7 @@ export class Server {
         const timer = setTimeout(
           () =>
             finish(
-              new PidError("auth_timeout", "Authentication input timed out"),
+              new HpiError("auth_timeout", "Authentication input timed out"),
             ),
           300000,
         );
@@ -393,7 +393,7 @@ export class Server {
       if (registered.auth.apiKey?.login) choices.push("api_key");
       if (registered.auth.oauth) choices.push("oauth");
       if (!choices.length)
-        throw new PidError(
+        throw new HpiError(
           "auth_unavailable",
           "This provider uses ambient authentication",
         );
@@ -409,7 +409,7 @@ export class Server {
               })),
             });
       if (!choices.includes(method as "api_key" | "oauth"))
-        throw new PidError(
+        throw new HpiError(
           "invalid_auth_method",
           "Invalid authentication method",
         );
@@ -422,7 +422,7 @@ export class Server {
           notify: (event) =>
             this.send(peer, { type: "auth.event", id: request.id, event }),
         },
-        { getDeviceId: () => this.deviceId, agentName: "PID" },
+        { getDeviceId: () => this.deviceId, agentName: "Headless Pi" },
       );
       await this.models.refresh({
         providers: [provider],
@@ -431,9 +431,9 @@ export class Server {
       });
       return { provider, type: credential.type };
     } catch (error) {
-      if (error instanceof PidError) throw error;
+      if (error instanceof HpiError) throw error;
       // Provider exceptions may contain submitted keys. Do not reflect them onto the wire or logs.
-      throw new PidError(
+      throw new HpiError(
         abort.signal.aborted ? "auth_cancelled" : "auth_failed",
         abort.signal.aborted
           ? "Authentication cancelled"
@@ -448,7 +448,7 @@ export class Server {
     const a = request.args;
     for (const key of Object.keys(a))
       if (!allowed[request.command].includes(key))
-        throw new PidError("invalid_request", `Unsupported argument ${key}`);
+        throw new HpiError("invalid_request", `Unsupported argument ${key}`);
     const ref = () => textField(a.ref, "harness reference", 4096);
     switch (request.command) {
       case "health":
@@ -468,7 +468,7 @@ export class Server {
       case "harness.start": {
         const baseDir = textField(a.baseDir, "caller directory", 4096);
         if (!isAbsolute(baseDir))
-          throw new PidError(
+          throw new HpiError(
             "invalid_request",
             "Caller directory must be absolute",
           );
@@ -497,7 +497,7 @@ export class Server {
         );
       case "conversation.create": {
         if (a.at !== undefined && a.fork === undefined)
-          throw new PidError("invalid_request", "at requires a fork source");
+          throw new HpiError("invalid_request", "at requires a fork source");
         const model =
           a.model === undefined ? undefined : textField(a.model, "model", 1024);
         const options: ConversationOptions =
@@ -527,7 +527,7 @@ export class Server {
           !["follow-up", "steer", "reject"].includes(whenBusy as string) ||
           !["run", "append", "reject"].includes(whenIdle as string)
         )
-          throw new PidError("invalid_request", "Invalid delivery semantics");
+          throw new HpiError("invalid_request", "Invalid delivery semantics");
         return this.reconciler.runtime(ref()).send(
           idField(a.conversationId),
           textField(a.message, "message", 1048576),
@@ -562,7 +562,7 @@ export class Server {
         const harness = this.store.resolve(ref());
         const tree = optionalBoolean(a.tree, "tree");
         if (tree && a.conversationId === undefined)
-          throw new PidError(
+          throw new HpiError(
             "invalid_request",
             "Tree watching requires a conversationId",
           );
@@ -575,7 +575,7 @@ export class Server {
             : idField(a.conversationId);
         const from = a.from === undefined ? "now" : a.from;
         if (typeof from !== "string")
-          throw new PidError(
+          throw new HpiError(
             "invalid_request",
             "Invalid activity start position",
           );
@@ -598,7 +598,7 @@ export class Server {
             from !== "start" &&
             !visible(this.store.history.item(harness, after)!, rules)
           )
-            throw new PidError(
+            throw new HpiError(
               "invalid_cursor",
               "Activity cursor is not visible in this conversation",
             );
@@ -607,12 +607,12 @@ export class Server {
             peer.subscriptions.size >= 128 ||
             peer.subscriptions.has(subscriptionId)
           )
-            throw new PidError(
+            throw new HpiError(
               "subscription_limit",
               "Subscription already exists or exceeds client limits",
             );
           if (peer.abort.signal.aborted)
-            throw new PidError("client_closed", "Client disconnected");
+            throw new HpiError("client_closed", "Client disconnected");
           peer.subscriptions.set(subscriptionId, {
             harness,
             conversationId,
@@ -635,12 +635,12 @@ export class Server {
         );
         const watch = peer.subscriptions.get(subscriptionId);
         if (!watch)
-          throw new PidError(
+          throw new HpiError(
             "subscription_not_found",
             "Activity subscription is closed",
           );
         if (watch.reading)
-          throw new PidError(
+          throw new HpiError(
             "subscription_in_use",
             "An activity page is already pending",
           );
@@ -692,12 +692,12 @@ export class Server {
       case "auth.answer": {
         const prompt = this.prompts.get(textField(a.promptId, "promptId", 128));
         if (!prompt || prompt.peer !== peer)
-          throw new PidError(
+          throw new HpiError(
             "auth_prompt_not_found",
             "Authentication prompt is no longer active",
           );
         if (typeof a.answer !== "string" || a.answer.length > 65536)
-          throw new PidError(
+          throw new HpiError(
             "invalid_request",
             "Invalid authentication answer",
           );

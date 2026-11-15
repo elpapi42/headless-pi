@@ -74,14 +74,14 @@ export type Frame =
       id: string;
       promptId: string;
     };
-export class PidError extends Error {
+export class HpiError extends Error {
   constructor(
     public readonly code: string,
     message: string,
     public readonly details?: unknown,
   ) {
     super(message);
-    this.name = "PidError";
+    this.name = "HpiError";
   }
   toJSON(): ErrorInfo {
     return {
@@ -92,7 +92,7 @@ export class PidError extends Error {
   }
 }
 export function errorInfo(error: unknown): ErrorInfo {
-  if (error instanceof PidError) return error.toJSON();
+  if (error instanceof HpiError) return error.toJSON();
   const name = error instanceof Error ? error.name : "";
   const codes: Record<string, string> = {
     ConversationBusy: "conversation_busy",
@@ -107,7 +107,7 @@ export function errorInfo(error: unknown): ErrorInfo {
 }
 export function record(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value))
-    throw new PidError("invalid_request", "Expected an object");
+    throw new HpiError("invalid_request", "Expected an object");
   return value as Record<string, unknown>;
 }
 export function textField(value: unknown, name: string, max = 65536): string {
@@ -117,22 +117,22 @@ export function textField(value: unknown, name: string, max = 65536): string {
     value.length > max ||
     value.includes("\0")
   )
-    throw new PidError("invalid_request", `Invalid ${name}`);
+    throw new HpiError("invalid_request", `Invalid ${name}`);
   return value;
 }
 export function idField(value: unknown, name = "conversationId"): number {
   if (!Number.isSafeInteger(value) || (value as number) < 1)
-    throw new PidError("invalid_request", `Invalid ${name}`);
+    throw new HpiError("invalid_request", `Invalid ${name}`);
   return value as number;
 }
 export function optionalBoolean(value: unknown, name: string): boolean {
   if (value !== undefined && typeof value !== "boolean")
-    throw new PidError("invalid_request", `Invalid ${name}`);
+    throw new HpiError("invalid_request", `Invalid ${name}`);
   return value === true;
 }
 export function extensionNames(value: unknown, name: string): string[] {
   if (!Array.isArray(value))
-    throw new PidError(
+    throw new HpiError(
       "invalid_request",
       `${name} must be an array of extension names`,
     );
@@ -149,7 +149,7 @@ export function extensionSelection(
   const selection = record(value);
   for (const key of Object.keys(selection))
     if (key !== "add" && key !== "remove")
-      throw new PidError(
+      throw new HpiError(
         "invalid_request",
         `Unsupported extension selection field ${key}`,
       );
@@ -165,7 +165,7 @@ export function extensionSelection(
 export function encode(value: unknown): Buffer {
   const buffer = Buffer.from(JSON.stringify(value));
   if (buffer.length > MAX_FRAME_BYTES)
-    throw new PidError(
+    throw new HpiError(
       "frame_too_large",
       "Protocol frame exceeds the size limit",
     );
@@ -173,23 +173,23 @@ export function encode(value: unknown): Buffer {
 }
 export function decode(buffer: Buffer): Record<string, unknown> {
   if (buffer.length > MAX_FRAME_BYTES)
-    throw new PidError(
+    throw new HpiError(
       "frame_too_large",
       "Protocol frame exceeds the size limit",
     );
   try {
     return record(JSON.parse(buffer.toString("utf8")));
   } catch {
-    throw new PidError("invalid_frame", "Invalid JSON protocol frame");
+    throw new HpiError("invalid_frame", "Invalid JSON protocol frame");
   }
 }
 export function parseRequest(buffer: Buffer): Request {
   const value = decode(buffer);
   if (value.v !== VERSION)
-    throw new PidError("protocol_mismatch", "Unsupported PID protocol version");
+    throw new HpiError("protocol_mismatch", "Unsupported Headless Pi protocol version");
   const id = textField(value.id, "request id", 128);
   if (!COMMANDS.includes(value.command as Command))
-    throw new PidError("invalid_request", "Unknown command");
+    throw new HpiError("invalid_request", "Unknown command");
   if (value.instance !== undefined) textField(value.instance, "instance", 128);
   return {
     v: VERSION,

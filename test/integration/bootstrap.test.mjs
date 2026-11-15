@@ -21,14 +21,14 @@ test(
   "bootstrap writes a persistent valid unit, serializes clients, preserves configured state and reports setup failures",
   { timeout: 20000 },
   async () => {
-    const directory = await mkdtemp(join(tmpdir(), "pid-bootstrap-"));
+    const directory = await mkdtemp(join(tmpdir(), "hpi-bootstrap-"));
     const keys = [
       "XDG_RUNTIME_DIR",
       "XDG_CONFIG_HOME",
       "PATH",
-      "PID_COMMAND_LOG",
-      "PID_LINGER_FILE",
-      "PID_FAIL_COMMAND",
+      "HPI_COMMAND_LOG",
+      "HPI_LINGER_FILE",
+      "HPI_FAIL_COMMAND",
     ];
     const previous = Object.fromEntries(
       keys.map((key) => [key, process.env[key]]),
@@ -38,15 +38,15 @@ test(
     const bin = join(directory, "bin");
     await mkdir(bin);
     process.env.PATH = bin + ":" + process.env.PATH;
-    process.env.PID_COMMAND_LOG = join(directory, "commands.jsonl");
-    process.env.PID_LINGER_FILE = join(directory, "linger");
+    process.env.HPI_COMMAND_LOG = join(directory, "commands.jsonl");
+    process.env.HPI_LINGER_FILE = join(directory, "linger");
     const script = `#!/usr/bin/env node
 const fs = require('node:fs'); const path = require('node:path');
 const program = path.basename(process.argv[1]); const args = process.argv.slice(2);
-fs.appendFileSync(process.env.PID_COMMAND_LOG, JSON.stringify({program,args})+'\\n');
-if (args.includes(process.env.PID_FAIL_COMMAND)) process.exit(1);
-if(program==='loginctl' && args[0]==='show-user') console.log(fs.existsSync(process.env.PID_LINGER_FILE)?'yes':'no');
-if(program==='loginctl' && args[0]==='enable-linger') fs.writeFileSync(process.env.PID_LINGER_FILE,'yes');
+fs.appendFileSync(process.env.HPI_COMMAND_LOG, JSON.stringify({program,args})+'\\n');
+if (args.includes(process.env.HPI_FAIL_COMMAND)) process.exit(1);
+if(program==='loginctl' && args[0]==='show-user') console.log(fs.existsSync(process.env.HPI_LINGER_FILE)?'yes':'no');
+if(program==='loginctl' && args[0]==='enable-linger') fs.writeFileSync(process.env.HPI_LINGER_FILE,'yes');
 `;
     for (const command of ["systemctl", "loginctl"])
       await writeFile(join(bin, command), script, { mode: 0o755 });
@@ -60,16 +60,16 @@ if(program==='loginctl' && args[0]==='enable-linger') fs.writeFileSync(process.e
       ]);
       assert.equal(a.stateDir, state);
       assert.equal(b.pid, process.pid);
-      const file = join(directory, "config", "systemd", "user", "pid.service");
+      const file = join(directory, "config", "systemd", "user", "hpi.service");
       const unit = await readFile(file, "utf8");
       const before = await stat(file);
       assert.ok(unit.includes("Restart=always"));
       assert.ok(unit.includes("%%"));
       assert.ok(unit.includes("$$literal"));
       assert.ok(unit.includes("dist/daemon/main.js"));
-      assert.ok(!unit.includes("pid daemon start"));
+      assert.ok(!unit.includes("hpi daemon start"));
       assert.equal(before.mode & 0o777, 0o600);
-      const commands = (await readFile(process.env.PID_COMMAND_LOG, "utf8"))
+      const commands = (await readFile(process.env.HPI_COMMAND_LOG, "utf8"))
         .trim()
         .split("\n")
         .map((line) => JSON.parse(line));
@@ -105,21 +105,21 @@ if(program==='loginctl' && args[0]==='enable-linger') fs.writeFileSync(process.e
         (error) => error.code === "state_dir_conflict",
       );
       assert.equal(await readFile(file, "utf8"), unit);
-      process.env.PID_FAIL_COMMAND = "enable";
+      process.env.HPI_FAIL_COMMAND = "enable";
       await assert.rejects(
         startDaemon(),
         (error) => error.code === "service_setup_failed",
       );
-      delete process.env.PID_FAIL_COMMAND;
+      delete process.env.HPI_FAIL_COMMAND;
       // An interrupted first application must retry reload/restart instead of treating the file as applied.
-      await writeFile(file, unit + "# PID configuration pending readiness\n");
-      process.env.PID_FAIL_COMMAND = "daemon-reload";
+      await writeFile(file, unit + "# Headless Pi configuration pending readiness\n");
+      process.env.HPI_FAIL_COMMAND = "daemon-reload";
       await assert.rejects(
         startDaemon(),
         (error) => error.code === "service_setup_failed",
       );
       assert.ok((await readFile(file, "utf8")).includes("pending readiness"));
-      delete process.env.PID_FAIL_COMMAND;
+      delete process.env.HPI_FAIL_COMMAND;
       await startDaemon();
       assert.equal(await readFile(file, "utf8"), unit);
       await writeFile(file, "[Unit]\nDescription=Unrelated existing service\n");

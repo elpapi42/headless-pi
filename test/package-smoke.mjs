@@ -16,7 +16,7 @@ import { fileURLToPath } from "node:url";
 
 const execute = promisify(execFile);
 const root = fileURLToPath(new URL("..", import.meta.url));
-const directory = await mkdtemp(join(tmpdir(), "pid-packages-"));
+const directory = await mkdtemp(join(tmpdir(), "hpi-packages-"));
 let daemon;
 try {
   const artifacts = join(directory, "artifacts");
@@ -28,7 +28,7 @@ try {
       [
         "pack",
         "-w",
-        `@elpapi42/pid-${kind}`,
+        `@elpapi42/headless-pi-${kind}`,
         "--ignore-scripts",
         "--json",
         "--pack-destination",
@@ -39,7 +39,7 @@ try {
     const result = JSON.parse(stdout);
     const packed = Array.isArray(result)
       ? result[0]
-      : result[`@elpapi42/pid-${kind}`];
+      : result[`@elpapi42/headless-pi-${kind}`];
     assert.ok(packed.files.some((file) => file.path === "README.md"));
     assert.ok(
       packed.files.some(
@@ -64,9 +64,9 @@ try {
     { cwd: sdkProject, timeout: 120000, maxBuffer: 1048576 },
   );
   await assert.rejects(
-    access(join(sdkProject, "node_modules", "@elpapi42", "pid-cli")),
+    access(join(sdkProject, "node_modules", "@elpapi42", "headless-pi-cli")),
   );
-  const sdkDirectory = join(sdkProject, "node_modules", "@elpapi42", "pid-sdk");
+  const sdkDirectory = join(sdkProject, "node_modules", "@elpapi42", "headless-pi-sdk");
   const env = {
     ...process.env,
     XDG_RUNTIME_DIR: join(directory, "run"),
@@ -96,15 +96,15 @@ try {
   });
   const project = join(directory, "project");
   await mkdir(project);
-  await mkdir(join(project, ".pid", "extensions"), {recursive: true});
-  await writeFile(join(project, ".pid", "config.json"), JSON.stringify({defaultExtensions: []}));
-  await writeFile(join(project, ".pid", "extensions", "optional.mjs"), 'export default {name:"optional"};');
+  await mkdir(join(project, ".hpi", "extensions"), {recursive: true});
+  await writeFile(join(project, ".hpi", "config.json"), JSON.stringify({defaultExtensions: []}));
+  await writeFile(join(project, ".hpi", "extensions", "optional.mjs"), 'export default {name:"optional"};');
   const consumer = join(sdkProject, "consumer.mjs");
   await writeFile(
     consumer,
     `
 import assert from "node:assert/strict";
-import { connect, startDaemon, stopDaemon, restartDaemon } from "@elpapi42/pid-sdk";
+import { connect, startDaemon, stopDaemon, restartDaemon } from "@elpapi42/headless-pi-sdk";
 assert.equal(typeof stopDaemon,"function");
 assert.equal(typeof restartDaemon,"function");
 let client;
@@ -141,7 +141,7 @@ try {
   await writeFile(
     join(sdkProject, "types.ts"),
     `
-import {connect, stopDaemon, restartDaemon, type Activity, type WatchOptions, type DaemonInfo} from "@elpapi42/pid-sdk";
+import {connect, stopDaemon, restartDaemon, type Activity, type WatchOptions, type DaemonInfo} from "@elpapi42/headless-pi-sdk";
 const stopped:{stopped:true}=await stopDaemon({timeoutMs:5000});
 const restarted:DaemonInfo=await restartDaemon({timeoutMs:5000});
 // @ts-expect-error Only daemon start accepts a state directory.
@@ -182,7 +182,7 @@ await client.close();
     { cwd: sdkProject },
   );
   const unit = await readFile(
-    join(directory, "config", "systemd", "user", "pid.service"),
+    join(directory, "config", "systemd", "user", "hpi.service"),
     "utf8",
   );
   assert.ok(unit.includes(join(sdkDirectory, "dist", "daemon", "main.js")));
@@ -198,27 +198,27 @@ await client.close();
     ],
     { cwd: cliProject, timeout: 120000, maxBuffer: 1048576 },
   );
-  const pid = join(cliProject, "node_modules", ".bin", "pid");
-  assert.equal((await execute(pid, ["--version"], { env })).stdout, "0.1.0\n");
-  assert.match((await execute(pid, ["--help"], { env })).stdout, /Usage: pid/);
-  assert.match((await execute(pid, ["daemon", "stop", "--help"], {env})).stdout, /uninstall/);
-  assert.match((await execute(pid, ["daemon", "restart", "--help"], {env})).stdout, /Restart/);
-  const version = await execute(pid, ["--version", "--json"], { env });
+  const hpi = join(cliProject, "node_modules", ".bin", "hpi");
+  assert.equal((await execute(hpi, ["--version"], { env })).stdout, "0.1.0\n");
+  assert.match((await execute(hpi, ["--help"], { env })).stdout, /Usage: hpi/);
+  assert.match((await execute(hpi, ["daemon", "stop", "--help"], {env})).stdout, /uninstall/);
+  assert.match((await execute(hpi, ["daemon", "restart", "--help"], {env})).stdout, /Restart/);
+  const version = await execute(hpi, ["--version", "--json"], { env });
   assert.equal(JSON.parse(version.stdout).version, "0.1.0");
   assert.match(
-    (await execute(pid, ["harness", "list"], { env })).stdout,
+    (await execute(hpi, ["harness", "list"], { env })).stdout,
     /DESIRED/,
   );
-  const listed = await execute(pid, ["harness", "list", "--json"], { env });
+  const listed = await execute(hpi, ["harness", "list", "--json"], { env });
   assert.equal(JSON.parse(listed.stdout)[0].id, sdkProof.harnessId);
   assert.equal(listed.stderr, "");
-  await execute(pid, ["harness", "start", "packed"], {env});
-  const configured = await execute(pid, ["conversation", "configure", "-h", "packed", "-c", String(sdkProof.conversationId), "--add-extension", "optional", "--json"], {env});
+  await execute(hpi, ["harness", "start", "packed"], {env});
+  const configured = await execute(hpi, ["conversation", "configure", "-h", "packed", "-c", String(sdkProof.conversationId), "--add-extension", "optional", "--json"], {env});
   assert.equal(JSON.parse(configured.stdout).id, sdkProof.conversationId);
-  await execute(pid, ["conversation", "configure", "-h", "packed", "-c", String(sdkProof.conversationId), "--inherit-extensions"], {env});
-  await execute(pid, ["harness", "stop", "packed"], {env});
+  await execute(hpi, ["conversation", "configure", "-h", "packed", "-c", String(sdkProof.conversationId), "--inherit-extensions"], {env});
+  await execute(hpi, ["harness", "stop", "packed"], {env});
   const conversations = await execute(
-    pid,
+    hpi,
     ["conversation", "list", "-h", "packed", "--json"],
     {
       env,
@@ -228,12 +228,12 @@ await client.close();
     JSON.parse(conversations.stdout).items[0].id,
     sdkProof.conversationId,
   );
-  const history=await execute(pid,["watch","-h","packed","--from","start","--no-follow","--json"],{env});
+  const history=await execute(hpi,["watch","-h","packed","--from","start","--no-follow","--json"],{env});
   assert.equal(history.stdout,"");assert.equal(history.stderr,"");
-  await execute(pid, ["harness", "destroy", "packed"], { env });
+  await execute(hpi, ["harness", "destroy", "packed"], { env });
   assert.deepEqual(
     JSON.parse(
-      (await execute(pid, ["harness", "list", "--json"], { env })).stdout,
+      (await execute(hpi, ["harness", "list", "--json"], { env })).stdout,
     ),
     [],
   );

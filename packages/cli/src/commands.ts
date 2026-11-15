@@ -6,14 +6,14 @@ import {
   InvalidArgumentError,
   Option,
 } from "commander";
-import { connect, startDaemon, stopDaemon, restartDaemon, PidError } from "@elpapi42/pid-sdk";
+import { connect, startDaemon, stopDaemon, restartDaemon, HpiError } from "@elpapi42/headless-pi-sdk";
 import type {
   Client,
   ConversationOptions,
   ExtensionSelection,
   ErrorInfo,
   SendOptions,
-} from "@elpapi42/pid-sdk";
+} from "@elpapi42/headless-pi-sdk";
 import { login } from "./auth.js";
 import * as output from "./output.js";
 import {
@@ -143,7 +143,7 @@ export async function run(
   argv: string[],
   signal: AbortSignal,
 ): Promise<number> {
-  const program = new Command("pid");
+  const program = new Command("hpi");
   const version = JSON.parse(
     readFileSync(new URL("../package.json", import.meta.url), "utf8"),
   ).version as string;
@@ -152,11 +152,11 @@ export async function run(
   const report = async (value: unknown, human: string) =>
     output.line(json() ? JSON.stringify(value) : human);
   const connected = async (): Promise<Client> => {
-    if (signal.aborted) throw new PidError("cancelled", "Command canceled");
+    if (signal.aborted) throw new HpiError("cancelled", "Command canceled");
     client ??= await connect();
     if (signal.aborted) {
       await client.close();
-      throw new PidError("cancelled", "Command canceled");
+      throw new HpiError("cancelled", "Command canceled");
     }
     return client;
   };
@@ -186,7 +186,7 @@ export async function run(
     .addHelpText("after", () =>
       json()
         ? ""
-        : "\nExamples:\n  pid daemon start\n  pid harness start --name worker\n  pid send 'Inspect this project'\n  pid send 'Continue' -h worker -c 2\n  pid auth login openai\n  pid harness list --json\n\nOmitted targets use the current directory and, when needed, its only conversation.\nRun pid <command> --help for details. Output is human-readable unless --json is set.",
+        : "\nExamples:\n  hpi daemon start\n  hpi harness start --name worker\n  hpi send 'Inspect this project'\n  hpi send 'Continue' -h worker -c 2\n  hpi auth login openai\n  hpi harness list --json\n\nOmitted targets use the current directory and, when needed, its only conversation.\nRun hpi <command> --help for details. Output is human-readable unless --json is set.",
     );
   const examples = (command: Command, text: string) =>
     command.addHelpText("after", () => (json() ? "" : "\nExamples:\n" + text));
@@ -213,7 +213,7 @@ export async function run(
       for (const part of parts) {
         const child = target.commands.find((item) => item.name() === part);
         if (!child)
-          throw new PidError(
+          throw new HpiError(
             "unknown_command",
             `Unknown command '${parts.join(" ")}'`,
           );
@@ -231,7 +231,7 @@ export async function run(
       )
       .option(
         "--state-dir <path>",
-        "State directory, saved in the service configuration (first default: ~/.pid)",
+        "State directory, saved in the service configuration (first default: ~/.hpi)",
       )
       .action(async (options: { stateDir?: string }) => {
         const info = await startDaemon({ stateDir: options.stateDir });
@@ -240,7 +240,7 @@ export async function run(
           `Daemon is ready (PID ${info.pid}).\nState directory: ${output.plain(info.stateDir)}`,
         );
       }),
-    "  pid daemon start\n  pid daemon start --state-dir /path/to/state",
+    "  hpi daemon start\n  hpi daemon start --state-dir /path/to/state",
   );
   examples(
     daemon.command("stop")
@@ -249,7 +249,7 @@ export async function run(
         const result = await stopDaemon();
         await report(result, "Daemon stopped and systemd service uninstalled. Data and credentials preserved.");
       }),
-    "  pid daemon stop\n  pid daemon stop --json",
+    "  hpi daemon stop\n  hpi daemon stop --json",
   );
   examples(
     daemon.command("restart")
@@ -258,7 +258,7 @@ export async function run(
         const info = await restartDaemon();
         await report(info, `Daemon restarted and ready (PID ${info.pid}).\nState directory: ${output.plain(info.stateDir)}`);
       }),
-    "  pid daemon restart\n  pid daemon restart --json",
+    "  hpi daemon restart\n  hpi daemon restart --json",
   );
 
   const harness = group("harness", "Start, list, stop, or destroy harnesses");
@@ -276,7 +276,7 @@ export async function run(
         const item = await api.harnesses.start(target, { name: options.name });
         await report(item, output.harnessResult("start", item));
       }),
-    "  pid harness start\n  pid harness start --name worker\n  pid harness start worker\n  pid harness start /path/to/project",
+    "  hpi harness start\n  hpi harness start --name worker\n  hpi harness start worker\n  hpi harness start /path/to/project",
   );
   examples(
     harness
@@ -286,7 +286,7 @@ export async function run(
         const items = await (await connected()).harnesses.list();
         await report(items, output.harnessList(items));
       }),
-    "  pid harness list\n  pid harness list --json",
+    "  hpi harness list\n  hpi harness list --json",
   );
   for (const action of ["stop", "destroy"] as const) {
     examples(
@@ -307,7 +307,7 @@ export async function run(
           const item = await api.harnesses[action](target);
           await report(item, output.harnessResult(action, item));
         }),
-      `  pid harness ${action}\n  pid harness ${action} worker`,
+      `  hpi harness ${action}\n  hpi harness ${action} worker`,
     );
   }
 
@@ -346,9 +346,9 @@ export async function run(
           },
         ) => {
           if (options.at !== undefined && options.fork === undefined)
-            throw new PidError("invalid_argument", "--at requires --fork");
+            throw new HpiError("invalid_argument", "--at requires --fork");
           if (options.fork === undefined && !options.model)
-            throw new PidError(
+            throw new HpiError(
               "model_required",
               "A new conversation requires --model <provider/model>",
             );
@@ -367,11 +367,11 @@ export async function run(
           const item = await api.conversations.create(target, creation);
           await report(
             item,
-            `Conversation ${item.id} created on harness ${output.plain(target)}.\nModel: ${output.plain(item.model ?? "not configured")}${item.parent ? `\nForked from conversation ${item.parent.conversationId} at entry ${item.parent.at}.` : ""}\nSend a message: pid send 'Your message' -h ${output.plain(output.shellArgument(target))} -c ${item.id}`,
+            `Conversation ${item.id} created on harness ${output.plain(target)}.\nModel: ${output.plain(item.model ?? "not configured")}${item.parent ? `\nForked from conversation ${item.parent.conversationId} at entry ${item.parent.at}.` : ""}\nSend a message: hpi send 'Your message' -h ${output.plain(output.shellArgument(target))} -c ${item.id}`,
           );
         },
       ),
-    "  pid conversation create --model openai/gpt-6-luna\n  pid conversation create -h worker --model openai/gpt-6-luna --add-extension interactions\n  pid conversation create --fork 2\n  pid conversation create -h worker --fork 2 --at 8 --remove-extension skills",
+    "  hpi conversation create --model openai/gpt-6-luna\n  hpi conversation create -h worker --model openai/gpt-6-luna --add-extension interactions\n  hpi conversation create --fork 2\n  hpi conversation create -h worker --fork 2 --at 8 --remove-extension skills",
   );
   examples(
     extensionOptions(conversationTarget(conversation.command("configure")))
@@ -406,7 +406,7 @@ export async function run(
           `Conversation ${id} configured on harness ${output.plain(ref)}.\n${detail}`,
         );
       }),
-    "  pid conversation configure --add-extension interactions\n  pid conversation configure -h worker -c 2 --add-extension interactions --remove-extension skills\n  pid conversation configure -h worker -c 2 --inherit-extensions",
+    "  hpi conversation configure --add-extension interactions\n  hpi conversation configure -h worker -c 2 --add-extension interactions --remove-extension skills\n  hpi conversation configure -h worker -c 2 --inherit-extensions",
   );
   examples(
     harnessTarget(conversation.command("list"))
@@ -436,7 +436,7 @@ export async function run(
           );
         },
       ),
-    "  pid conversation list\n  pid conversation list -h worker --limit 10 --json",
+    "  hpi conversation list\n  hpi conversation list -h worker --limit 10 --json",
   );
 
   examples(
@@ -494,7 +494,7 @@ export async function run(
           `Harness ${output.plain(ref)}, conversation ${id}\n${output.sent(receipt, ref, id)}`,
         );
       }),
-    "  pid send 'Inspect the project'\n  pid send 'Continue' -c 2 --wait\n  pid send 'Continue' -h worker -c 2\n  pid send 'Reconsider' -h worker -c 2 --when-busy steer --when-idle reject\n  pid send 'FYI: deploy finished' -c 2 --when-busy steer --when-idle append",
+    "  hpi send 'Inspect the project'\n  hpi send 'Continue' -c 2 --wait\n  hpi send 'Continue' -h worker -c 2\n  hpi send 'Reconsider' -h worker -c 2 --when-busy steer --when-idle reject\n  hpi send 'FYI: deploy finished' -c 2 --when-busy steer --when-idle append",
   );
   examples(
     conversationTarget(
@@ -526,7 +526,7 @@ export async function run(
           },
         ) => {
           if (options.tree && options.conversation === undefined)
-            throw new PidError(
+            throw new HpiError(
               "invalid_argument",
               "--tree requires --conversation <id>",
             );
@@ -558,7 +558,7 @@ export async function run(
           }
         },
       ),
-    "  pid watch\n  pid watch -c 2\n  pid watch -h worker -c 2\n  pid watch -h worker -c 2 --tree --from start --json\n  pid watch -h worker --json\n  pid watch --from start --no-follow --json\n  pid watch --from <cursor>",
+    "  hpi watch\n  hpi watch -c 2\n  hpi watch -h worker -c 2\n  hpi watch -h worker -c 2 --tree --from start --json\n  hpi watch -h worker --json\n  hpi watch --from start --no-follow --json\n  hpi watch --from <cursor>",
   );
   examples(
     conversationTarget(program.command("compact"))
@@ -588,7 +588,7 @@ export async function run(
           );
         },
       ),
-    "  pid compact --wait\n  pid compact -h worker -c 2 --instructions 'Keep the key decisions' --wait\n  pid compact -h worker -c 2 --wait",
+    "  hpi compact --wait\n  hpi compact -h worker -c 2 --instructions 'Keep the key decisions' --wait\n  hpi compact -h worker -c 2 --wait",
   );
   examples(
     conversationTarget(program.command("abort"))
@@ -614,7 +614,7 @@ export async function run(
           `Aborted conversation ${id} on harness ${output.plain(ref)}${options.background ? ", including background tasks" : ""}.`,
         );
       }),
-    "  pid abort\n  pid abort -h worker -c 2 --background\n  pid abort -h worker -c 2",
+    "  hpi abort\n  hpi abort -h worker -c 2 --background\n  hpi abort -h worker -c 2",
   );
   const auth = group("auth", "Authenticate a model provider");
   examples(
@@ -636,7 +636,7 @@ export async function run(
           `Signed in to ${output.plain(receipt.provider)} using ${receipt.type === "oauth" ? "OAuth" : "an API key"}. Credentials are saved in the daemon's private auth directory.`,
         );
       }),
-    "  pid auth login openai\n  pid auth login openrouter\n  pid auth login openai --json",
+    "  hpi auth login openai\n  hpi auth login openrouter\n  hpi auth login openai --json",
   );
 
   signal.addEventListener("abort", close, { once: true });
@@ -647,7 +647,7 @@ export async function run(
     if (error instanceof CommanderError && error.exitCode === 0) return 0;
     const detail: ErrorInfo = signal.aborted
       ? { code: "cancelled", message: "Command canceled" }
-      : error instanceof PidError
+      : error instanceof HpiError
         ? error.toJSON()
         : error instanceof CommanderError
           ? {

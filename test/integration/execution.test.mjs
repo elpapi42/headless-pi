@@ -16,7 +16,7 @@ test(
   "busy rejection, steering, follow-ups, abort, and committed compaction use native execution semantics",
   { timeout: 15000 },
   async () => {
-    const directory = await mkdtemp(join(tmpdir(), "pid-execution-"));
+    const directory = await mkdtemp(join(tmpdir(), "hpi-execution-"));
     const previous = process.env.XDG_RUNTIME_DIR;
     process.env.XDG_RUNTIME_DIR = join(directory, "run");
     const cwd = join(directory, "project");

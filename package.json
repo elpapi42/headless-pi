@@ -1,5 +1,5 @@
 {
-  "name": "pid-workspace",
+  "name": "headless-pi-workspace",
   "private": true,
   "type": "module",
   "workspaces": [
@@ -7,13 +7,13 @@
     "packages/cli"
   ],
   "scripts": {
-    "build": "npm run build -w @elpapi42/pid-sdk && npm run build -w @elpapi42/pid-cli",
+    "build": "npm run build -w @elpapi42/headless-pi-sdk && npm run build -w @elpapi42/headless-pi-cli",
     "test": "npm run build && node --test --test-concurrency=4 packages/sdk/test/*.test.mjs packages/cli/test/*.test.mjs test/integration/*.test.mjs playground/web/*.test.mjs",
     "check": "npm run build",
     "test:packages": "npm run build && node test/package-smoke.mjs",
-    "test:mcp": "npm run build -w @elpapi42/pid-sdk && npm --prefix extensions/mcp test",
-    "web": "npm run build -w @elpapi42/pid-sdk && node playground/web/server.mjs",
-    "web:demo": "npm run build -w @elpapi42/pid-sdk && node playground/web/demo.mjs"
+    "test:mcp": "npm run build -w @elpapi42/headless-pi-sdk && npm --prefix extensions/mcp test",
+    "web": "npm run build -w @elpapi42/headless-pi-sdk && node playground/web/server.mjs",
+    "web:demo": "npm run build -w @elpapi42/headless-pi-sdk && node playground/web/demo.mjs"
   },
   "devDependencies": {
     "@types/node": "^26.0.0",

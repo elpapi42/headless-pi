@@ -22,11 +22,11 @@ async function replay(client, harness, options = {}) {
 }
 
 test("tree watch discovers live descendants, preserves ownership and source IDs, and resumes after restart", { timeout: 30000 }, async () => {
-  const directory = await mkdtemp(join(tmpdir(), "pid-tree-watch-"));
+  const directory = await mkdtemp(join(tmpdir(), "hpi-tree-watch-"));
   const previous = process.env.XDG_RUNTIME_DIR;
   process.env.XDG_RUNTIME_DIR = join(directory, "run");
   const project = join(directory, "project");
-  const extensions = join(project, ".pid", "extensions");
+  const extensions = join(project, ".hpi", "extensions");
   await mkdir(extensions, { recursive: true });
   const extension = join(extensions, "owner.mjs");
   await writeFile(extension, `

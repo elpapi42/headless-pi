@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { open } from "lmdb";
 import type { Database, RootDatabase } from "lmdb";
 import type { DesiredState, HarnessSpec } from "../types.js";
-import { PidError, textField } from "../protocol.js";
+import { HpiError, textField } from "../protocol.js";
 import { absolutePath, inside, privateDirectory } from "../paths.js";
 import { ActivityStore } from "./activity-store.js";
 export class Store {
@@ -21,7 +21,7 @@ export class Store {
     const version = this.root.get("schemaVersion");
     if (version !== undefined && version !== 1) {
       void this.root.close();
-      throw new PidError("schema_mismatch", "Unsupported PID registry schema");
+      throw new HpiError("schema_mismatch", "Unsupported Headless Pi registry schema");
     }
     this.root.putSync("schemaVersion", 1);
     this.history = new ActivityStore(this.root);
@@ -30,7 +30,7 @@ export class Store {
     });
     for (const { key, value } of this.records.getRange()) {
       if (!/^[a-z0-9]{6}$/.test(key))
-        throw new PidError(
+        throw new HpiError(
           "invalid_registry",
           "Registry contains an invalid harness ID",
         );
@@ -68,7 +68,7 @@ export class Store {
     textField(ref, "harness reference", 4096);
     const id = this.records.get(ref) ? ref : this.names.get(ref);
     if (!id)
-      throw new PidError("harness_not_found", `Harness ${ref} does not exist`);
+      throw new HpiError("harness_not_found", `Harness ${ref} does not exist`);
     return id;
   }
   async start(ref: string, name?: string, baseDir?: string): Promise<string> {
@@ -76,7 +76,7 @@ export class Store {
     if (name !== undefined) {
       textField(name, "name", 128);
       if (name.includes("/") || name.includes("\\"))
-        throw new PidError(
+        throw new HpiError(
           "invalid_name",
           "A harness name cannot contain path separators",
         );
@@ -90,7 +90,7 @@ export class Store {
     if (id) {
       const spec = this.get(id)!;
       if (name !== undefined && name !== spec.name)
-        throw new PidError(
+        throw new HpiError(
           "name_conflict",
           "An existing harness cannot be renamed by start",
         );
@@ -102,22 +102,22 @@ export class Store {
       cwd = await realpath(absolutePath(ref, baseDir));
       if (!(await stat(cwd)).isDirectory()) throw new Error();
     } catch {
-      throw new PidError(
+      throw new HpiError(
         "harness_not_found",
         "The harness reference is unknown and is not a working directory",
       );
     }
     if (inside(join(this.stateDir, "harnesses"), cwd))
-      throw new PidError(
+      throw new HpiError(
         "invalid_cwd",
-        "Working directories cannot be inside PID-managed execution storage",
+        "Working directories cannot be inside execution storage managed by Headless Pi",
       );
     // Directory resolution is async. Recheck indexes after it to serialize concurrent registrations.
     const existing = this.directories.get(cwd);
     if (existing) {
       const spec = this.get(existing)!;
       if (name !== undefined && name !== spec.name)
-        throw new PidError(
+        throw new HpiError(
           "name_conflict",
           "That directory is already registered under another name",
         );
@@ -125,11 +125,11 @@ export class Store {
       return existing;
     }
     if (name && (this.names.has(name) || this.records.get(name)))
-      throw new PidError("name_conflict", "Harness name is already used");
+      throw new HpiError("name_conflict", "Harness name is already used");
     for (let attempt = 0; attempt < 100; attempt++) {
       const candidate = this.generateId();
       if (!/^[a-z0-9]{6}$/.test(candidate))
-        throw new PidError(
+        throw new HpiError(
           "invalid_id",
           "Harness IDs must contain six lowercase letters or digits",
         );
@@ -150,7 +150,7 @@ export class Store {
       this.index(candidate, spec);
       return candidate;
     }
-    throw new PidError(
+    throw new HpiError(
       "id_exhausted",
       "Could not allocate a unique harness ID",
     );
@@ -158,9 +158,9 @@ export class Store {
   desire(id: string, desired: DesiredState): void {
     const record = this.get(id);
     if (!record)
-      throw new PidError("harness_not_found", "Harness does not exist");
+      throw new HpiError("harness_not_found", "Harness does not exist");
     if (record.desired === "absent" && desired !== "absent")
-      throw new PidError("harness_destroying", "Harness deletion is pending");
+      throw new HpiError("harness_destroying", "Harness deletion is pending");
     this.root.transactionSync(() =>
       this.records.putSync(id, { ...record, desired }),
     );
@@ -169,7 +169,7 @@ export class Store {
     const spec = this.get(id);
     if (!spec) return;
     if (spec.desired !== "absent")
-      throw new PidError(
+      throw new HpiError(
         "invalid_state",
         "Only absent harnesses can be removed",
       );

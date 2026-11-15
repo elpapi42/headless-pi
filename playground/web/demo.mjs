@@ -4,21 +4,21 @@ import { join } from "node:path";
 import { once } from "node:events";
 import { createModels, fauxProvider, fauxAssistantMessage, fauxThinking, fauxToolCall } from "@earendil-works/pi-ai";
 import { Server } from "../../packages/sdk/dist/daemon/server.js";
-import { connect } from "@elpapi42/pid-sdk";
+import { connect } from "@elpapi42/headless-pi-sdk";
 import { startWeb } from "./server.mjs";
 
 // The demo owns a separate IPC endpoint, state store, and temporary project.
-const directory = await mkdtemp(join(tmpdir(), "pid-web-demo-"));
+const directory = await mkdtemp(join(tmpdir(), "hpi-web-demo-"));
 process.env.XDG_RUNTIME_DIR = join(directory, "run");
 const project = join(directory, "project");
 const otherProject = join(directory, "another-project");
-await mkdir(join(project, ".pid", "extensions"), { recursive: true });
+await mkdir(join(project, ".hpi", "extensions"), { recursive: true });
 await mkdir(otherProject);
 const pixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l9sAAAAASUVORK5CYII=";
 const extension = `export default { name:"demo", tools:[{ name:"inspect_project", description:"Inspect the disposable demo project", parameters:{type:"object",properties:{}}, execute:async()=>({output:[{type:"text",text:"The demo project is ready. No application files were changed."},{type:"image",mimeType:"image/png",data:${JSON.stringify(pixel)}}]}) }] };`;
-await writeFile(join(project, ".pid", "extensions", "demo.mjs"), extension);
-await mkdir(join(otherProject, ".pid", "extensions"), { recursive: true });
-await writeFile(join(otherProject, ".pid", "extensions", "demo.mjs"), extension);
+await writeFile(join(project, ".hpi", "extensions", "demo.mjs"), extension);
+await mkdir(join(otherProject, ".hpi", "extensions"), { recursive: true });
+await writeFile(join(otherProject, ".hpi", "extensions", "demo.mjs"), extension);
 const models = createModels();
 const faux = fauxProvider();
 models.setProvider(faux.provider);
@@ -45,7 +45,7 @@ try {
     await client.conversations.create(harness.id, { model: "faux/faux-1" });
   } finally { await client.close(); }
   web = await startWeb(Number(process.env.PORT ?? 4311));
-  console.log(`PID isolated demo: http://127.0.0.1:${web.address().port}`);
+  console.log(`Headless Pi isolated demo: http://127.0.0.1:${web.address().port}`);
   console.log(`Extra project directory: ${otherProject}`);
   console.log("Model for new conversations: faux/faux-1. No provider calls or changes to your real daemon.");
   let stopping;

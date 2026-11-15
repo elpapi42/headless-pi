@@ -1,5 +1,5 @@
 {
-  "name": "@elpapi42/pid-sdk",
+  "name": "@elpapi42/headless-pi-sdk",
   "version": "0.1.0",
   "type": "module",
   "description": "Local multi-client Pi Durable runtime and TypeScript SDK",

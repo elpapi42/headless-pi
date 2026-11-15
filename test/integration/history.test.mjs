@@ -39,13 +39,13 @@ test(
   "watch replays and resumes exact committed activity, snapshots, forks, stopped history, restart, and destroy",
   { timeout: 30000 },
   async () => {
-    const directory = await mkdtemp(join(tmpdir(), "pid-history-"));
+    const directory = await mkdtemp(join(tmpdir(), "hpi-history-"));
     const previous = process.env.XDG_RUNTIME_DIR;
     process.env.XDG_RUNTIME_DIR = join(directory, "run");
     const project = join(directory, "project");
-    await mkdir(join(project, ".pid", "extensions"), { recursive: true });
+    await mkdir(join(project, ".hpi", "extensions"), { recursive: true });
     await writeFile(
-      join(project, ".pid", "extensions", "nested.mjs"),
+      join(project, ".hpi", "extensions", "nested.mjs"),
       `export default {name:"nested",tools:[
   {name:"outer",description:"Nested",parameters:{type:"object"},execute:async(args,api,context)=>{await api.executeTool("inner",{},context,{key:"inner"});return {output:[{type:"text",text:"outer result"}]}}},
   {name:"inner",description:"Image",parameters:{type:"object"},callers:["tools"],execute:async()=>({output:[{type:"image",mimeType:"image/png",data:"aW1hZ2U="},{type:"text",text:"nested result"}]})}
@@ -198,7 +198,7 @@ test(
       await client.harnesses.stop(harness.id);
       // A broken extension proves history reads do not import or run project extensions.
       await writeFile(
-        join(project, ".pid", "extensions", "broken.mjs"),
+        join(project, ".hpi", "extensions", "broken.mjs"),
         "throw new Error('must not load')",
       );
       const stopped = await all(client, harness.id);
@@ -303,7 +303,7 @@ test(
   "standalone generation failures persist without watchers and unrelated commits do not duplicate errors",
   { timeout: 10000 },
   async () => {
-    const directory = await mkdtemp(join(tmpdir(), "pid-history-errors-"));
+    const directory = await mkdtemp(join(tmpdir(), "hpi-history-errors-"));
     const previous = process.env.XDG_RUNTIME_DIR;
     process.env.XDG_RUNTIME_DIR = join(directory, "run");
     const project = join(directory, "project");
@@ -355,7 +355,7 @@ test(
   "concurrent watch admission respects limits, lifecycle races reject following stopped harnesses, and destroy ends snapshots",
   { timeout: 10000 },
   async () => {
-    const directory = await mkdtemp(join(tmpdir(), "pid-watch-admission-"));
+    const directory = await mkdtemp(join(tmpdir(), "hpi-watch-admission-"));
     const previous = process.env.XDG_RUNTIME_DIR;
     process.env.XDG_RUNTIME_DIR = join(directory, "run");
     const project = join(directory, "project");

@@ -8,7 +8,7 @@ import { historyPage, visibility } from "../dist/daemon/history.js";
 import { MAX_FRAME_BYTES } from "../dist/protocol.js";
 
 test("tree history follows persisted ownership, preserves source IDs, and scopes cursors", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "pid-tree-pages-"));
+  const directory = await mkdtemp(join(tmpdir(), "hpi-tree-pages-"));
   const history = ActivityStore.open(directory);
   const records = [
     { id: 1 },
@@ -60,7 +60,7 @@ test("tree history follows persisted ownership, preserves source IDs, and scopes
 });
 
 test("history bounds payload pages, resumes within an entry, rejects oversized activities, and removes only one harness", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "pid-history-pages-"));
+  const directory = await mkdtemp(join(tmpdir(), "hpi-history-pages-"));
   const history = ActivityStore.open(directory);
   try {
     const entry = {

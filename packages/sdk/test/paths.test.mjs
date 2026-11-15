@@ -17,7 +17,7 @@ import {
 } from "../dist/paths.js";
 
 test("endpoint validation rejects public runtime directories, substituted socket files, and symlink directories", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "pid-paths-"));
+  const directory = await mkdtemp(join(tmpdir(), "hpi-paths-"));
   const previous = process.env.XDG_RUNTIME_DIR;
   process.env.XDG_RUNTIME_DIR = join(directory, "run");
   try {

@@ -19,7 +19,7 @@ const texts = (context) => context.messages.filter((m) => m.role === "user").fla
   typeof m.content === "string" ? [m.content] : m.content.filter((p) => p.type === "text").map((p) => p.text));
 
 test("append adds context to an idle conversation without a run and keeps busy semantics", { timeout: 30000 }, async () => {
-  const dir = await mkdtemp(join(tmpdir(), "pid-append-"));
+  const dir = await mkdtemp(join(tmpdir(), "hpi-append-"));
   const previous = process.env.XDG_RUNTIME_DIR;
   process.env.XDG_RUNTIME_DIR = join(dir, "run");
   const models = createModels();

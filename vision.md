@@ -1,12 +1,12 @@
-PID — Headless Pi Durable Runtime
+Headless Pi — a headless runtime for Pi Durable
 
 MVP Technical Specification
 
 1. Overview
 
-PID is a lightweight, local-first, unopinionated control plane for "Pi Durable" (https://github.com/earendil-works/pi), inspired by "pi-fleet" (https://github.com/elpapi42/pi-fleet).
+Headless Pi is a lightweight, local-first, unopinionated control plane for "Pi Durable" (https://github.com/earendil-works/pi), inspired by "pi-fleet" (https://github.com/elpapi42/pi-fleet).
 
-It manages multiple persistent Pi Durable harnesses, exposing them through a shared CLI ("pid") and TypeScript SDK.
+It manages multiple persistent Pi Durable harnesses, exposing them through a shared CLI ("hpi") and TypeScript SDK.
 
 Harnesses run directly inside one daemon process, recover automatically after daemon crashes or machine reboots, and can be accessed concurrently by multiple independent clients.
 
@@ -18,7 +18,7 @@ Three components:
 
 - Daemon: Long-running local service reconciling desired harness state, hosting Pi Durable instances, routing execution, and streaming activity over ZeroMQ.
 - SDK: TypeScript interface for harness management and conversation interaction.
-- CLI ("pid"): Thin wrapper around the SDK, exposing the same essential operations.
+- CLI ("hpi"): Thin wrapper around the SDK, exposing the same essential operations.
 
 The CLI uses the SDK for every operation. It does not access storage, communicate with the daemon, or host Pi Durable independently of the SDK.
 
@@ -38,21 +38,21 @@ Ordinary SDK commands use request-response and return one result or error. A com
 
 The daemon is the sole writable owner of every hosted Pi Durable runtime. Each harness has its own storage and extension registry.
 
-The MVP runs one daemon per OS user. Clients discover a fixed, private per-user ZeroMQ IPC endpoint independent of the daemon's state directory. Only "pid daemon start" accepts "--state-dir". The OS service configuration preserves that location across restarts and reboots. Connected clients do not select a state directory or open LMDB.
+The MVP runs one daemon per OS user. Clients discover a fixed, private per-user ZeroMQ IPC endpoint independent of the daemon's state directory. Only "hpi daemon start" accepts "--state-dir". The OS service configuration preserves that location across restarts and reboots. Connected clients do not select a state directory or open LMDB.
 
 Harnesses share one process and failure boundary. A fatal process failure interrupts all hosted harnesses. A blocking extension can stall the daemon and every harness. Individual harnesses cannot be forcibly terminated independently of the daemon.
 
 3. Desired State — LMDB
 
-Reuse pi-fleet's "lmdb" npm package, atomic-write patterns, and restrictive directory permissions. PID uses a smaller, daemon-owned desired-state registry.
+Reuse pi-fleet's "lmdb" npm package, atomic-write patterns, and restrictive directory permissions. Headless Pi uses a smaller, daemon-owned desired-state registry.
 
 References: "store.ts" (https://github.com/elpapi42/pi-fleet/blob/master/packages/sdk/src/state/store.ts), "client.ts" (https://github.com/elpapi42/pi-fleet/blob/master/packages/sdk/src/fleet/client.ts), "control.ts" (https://github.com/elpapi42/pi-fleet/blob/master/packages/sdk/src/worker/control.ts).
 
-PID storage layout
+Headless Pi storage layout
 
 Default:
 
-~/.pid/
+~/.hpi/
 ├── data.mdb
 ├── lock.mdb
 ├── harnesses/
@@ -69,11 +69,11 @@ Only the daemon opens LMDB and Pi Durable storage. The SDK requests state and op
 
 Configuration resolution:
 
-1. Explicit "pid daemon start --state-dir <path>".
+1. Explicit "hpi daemon start --state-dir <path>".
 2. The location already saved in the OS service configuration.
-3. "~/.pid" for first setup.
+3. "~/.hpi" for first setup.
 
-An explicit different location conflicts with an already running daemon and returns "state_dir_conflict". When the service is stopped, an explicit location can replace its saved configuration without moving or deleting previous data. Automatic data migration and multiple daemons for one user are outside MVP scope. Only the SDK's "startDaemon" bootstrap accepts "stateDir"; connected clients have no state-directory option. "PID_STATE_DIR" is not a client configuration mechanism.
+An explicit different location conflicts with an already running daemon and returns "state_dir_conflict". When the service is stopped, an explicit location can replace its saved configuration without moving or deleting previous data. Automatic data migration and multiple daemons for one user are outside MVP scope. Only the SDK's "startDaemon" bootstrap accepts "stateDir"; connected clients have no state-directory option. "HPI_STATE_DIR" is not a client configuration mechanism.
 
 Paths are canonicalized. Relative harness paths resolve from the SDK or CLI caller's current directory. The state directory and IPC runtime directory must have restrictive local permissions.
 
@@ -108,25 +108,25 @@ Each harness:
 - Runs as a Pi Durable instance directly inside the daemon process.
 - Owns isolated Pi Durable storage.
 - Supports multiple conversations.
-- Automatically loads Durable-native extensions from "<cwd>/.pid/extensions/".
+- Automatically loads Durable-native extensions from "<cwd>/.hpi/extensions/".
 - Uses pi-ai for provider configuration and authentication.
 - Recovers unfinished tasks through Pi Durable's persistence mechanisms.
 
-The "<cwd>/.pid/" directory is reserved for project-local PID files. It is separate from the daemon's state directory, which defaults to "~/.pid/". Extension loading from ".pid/extensions/" and extension defaults in ".pid/config.json" are supported. Built-in system prompt and skills loading remain out of scope.
+The "<cwd>/.hpi/" directory is reserved for project-local Headless Pi files. It is separate from the daemon's state directory, which defaults to "~/.hpi/". Extension loading from ".hpi/extensions/" and extension defaults in ".hpi/config.json" are supported. Built-in system prompt and skills loading remain out of scope.
 
 No built-in system prompt, skills loader, or "AGENTS.md" loader is required.
 
 Users supply these capabilities through extensions.
 
-Extension discovery supports direct files and immediate folders inside ".pid/extensions/". Supported module suffixes are ".js", ".mjs", ".ts", and ".mts", excluding ".d.ts" and ".d.mts" declarations. A folder's "package.json" can declare "pi.extensions" as an array of explicit relative module paths. This declaration takes precedence, including an empty array that selects no entry points. Without a declaration, select the first available "index.ts", "index.js", "index.mts", or "index.mjs", in that order. Discovery does not recurse into helper folders or expand manifest globs. Entry points import helper modules normally.
+Extension discovery supports direct files and immediate folders inside ".hpi/extensions/". Supported module suffixes are ".js", ".mjs", ".ts", and ".mts", excluding ".d.ts" and ".d.mts" declarations. A folder's "package.json" can declare "pi.extensions" as an array of explicit relative module paths. This declaration takes precedence, including an empty array that selects no entry points. Without a declaration, select the first available "index.ts", "index.js", "index.mts", or "index.mjs", in that order. Discovery does not recurse into helper folders or expand manifest globs. Entry points import helper modules normally.
 
-Sort entry-point paths and deduplicate by real path so symlink aliases load once. Invalid manifests, missing declared entry files, import failures, and invalid exports prevent harness startup and identify the affected path. A missing extension directory selects no extensions. Users place or clone extension files and folders themselves and install their dependencies themselves. PID does not download, clone, update, or install extension packages.
+Sort entry-point paths and deduplicate by real path so symlink aliases load once. Invalid manifests, missing declared entry files, import failures, and invalid exports prevent harness startup and identify the affected path. A missing extension directory selects no extensions. Users place or clone extension files and folders themselves and install their dependencies themselves. Headless Pi does not download, clone, update, or install extension packages.
 
 Each entry point default-exports one native Durable extension or an array. Normal Pi coding-agent factory exports require adaptation to Durable. TypeScript uses Node-supported erasable syntax. Native "@earendil-works/*" imports from inside the project resolve through the installed SDK's pinned runtime packages, including in projects without an npm installation. Other dependencies use normal Node resolution. Symlink targets outside the project use normal Node resolution for all imports and need their own dependencies. Extension code changes require a daemon restart because Node caches imports.
 
 Extension defaults and conversation selection
 
-Each running harness reads "<cwd>/.pid/config.json" at startup:
+Each running harness reads "<cwd>/.hpi/config.json" at startup:
 
 ```json
 {
@@ -136,7 +136,7 @@ Each running harness reads "<cwd>/.pid/config.json" at startup:
 
 Names identify registered extensions, not folders. A missing file or omitted "defaultExtensions" enables all installed extensions in discovery/registration order. An empty array enables none by default. An explicit list determines default order. Invalid JSON, unsupported settings, invalid names, and unknown default extension names prevent startup with the configuration path in the error. Editing this file requires a daemon restart. Stopped metadata and history reads do not load extensions or read this file.
 
-Conversations support only "extensions: { add?: string[]; remove?: string[] }". They always derive selection from harness defaults. Additions append in supplied order, duplicates disappear, and removal wins if a name appears in both lists. Unknown names are rejected before creating or changing a conversation. Exact conversation extension lists are not supported by PID's SDK or CLI.
+Conversations support only "extensions: { add?: string[]; remove?: string[] }". They always derive selection from harness defaults. Additions append in supplied order, duplicates disappear, and removal wins if a name appears in both lists. Unknown names are rejected before creating or changing a conversation. Exact conversation extension lists are not supported by Headless Pi's SDK or CLI.
 
 Pi Durable persists the policy in its native per-conversation agent document, without a new LMDB schema. An omitted policy on a new conversation inherits defaults. Forks inherit the parent policy at the fork point unless an explicit policy replaces it. Existing conversations follow later harness-default changes through their stored add/remove policies. Configuration updates replace the complete previous policy; they do not accumulate edits. "extensions: null" clears an existing policy, while omission leaves it unchanged. An empty object also selects unmodified defaults.
 
@@ -154,7 +154,7 @@ Lifecycle
 - On daemon restart, all harnesses with "desired: running" are restored.
 - Explicitly stopped harnesses remain stopped.
 - A harness marked absent remains recorded until its runtime is closed and its managed data is deleted. Only then is the record removed. A crash resumes unfinished deletion. A start request for that harness is rejected while deletion is pending.
-- Destroying a harness preserves the user's working directory, including project-local ".pid/" files, and shared provider credentials.
+- Destroying a harness preserves the user's working directory, including project-local ".hpi/" files, and shared provider credentials.
 - Execution requests to a stopped or destroying harness fail instead of changing its desired state.
 
 This is a small desired-state reconciler. The MVP does not add manifests, infrastructure planning, resource graphs, or a separate configuration language.
@@ -163,20 +163,20 @@ The daemon must be launched automatically after machine reboot through OS servic
 
 Two recovery layers:
 
-- The OS service manager restarts the daemon, and PID reopens harnesses marked running.
+- The OS service manager restarts the daemon, and Headless Pi reopens harnesses marked running.
 - Pi Durable recovers conversations, tasks, and execution state.
 
 5. CLI Specification
 
-Executable: "pid".
+Executable: "hpi".
 
 The CLI is human-first. Commander defines commands, validates arguments, and generates command-specific help and examples. Inquirer supplies terminal text input, arrow-key selection, and hidden secret input. The CLI still uses the public SDK for every operation.
 
-Every command accepts the optional global "--json" flag, before or after its command path. Human output is the default, including when redirected. "--json" selects structured machine output and disables terminal UI, colors, and progress decoration. "pid --help", "pid <command> --help", "pid help <command>", and "pid --version" are human-readable by default and also accept "--json".
+Every command accepts the optional global "--json" flag, before or after its command path. Human output is the default, including when redirected. "--json" selects structured machine output and disables terminal UI, colors, and progress decoration. "hpi --help", "hpi <command> --help", "hpi help <command>", and "hpi --version" are human-readable by default and also accept "--json".
 
 Harness-scoped commands share CLI target resolution through the public SDK. Explicit targets work from any directory and take priority over context. "harness start", "harness stop", and "harness destroy" accept only optional positional harness targets. Other harness-scoped commands accept only "-h, --harness <id|name>" for explicit harness selection.
 
-Single-conversation operations accept "-c, --conversation <id>". "watch" uses the conversation flag as a filter. Old positional harness forms and "-H" are rejected. Conflicting repeated target flags fail before connecting. Help uses "--help" or "pid help". Target parsing remains in the CLI; the SDK requires an explicit harness reference.
+Single-conversation operations accept "-c, --conversation <id>". "watch" uses the conversation flag as a filter. Old positional harness forms and "-H" are rejected. Conflicting repeated target flags fail before connecting. Help uses "--help" or "hpi help". Target parsing remains in the CLI; the SDK requires an explicit harness reference.
 
 An omitted harness matches the canonical current directory exactly against registered harness directories, including stopped harnesses. Do not search parent directories or save a current or last-used target.
 
@@ -188,43 +188,43 @@ Missing or ambiguous context returns an actionable error with candidate IDs/name
 
 Daemon
 
-pid daemon start [--state-dir <path>]
-pid daemon stop
-pid daemon restart
+hpi daemon start [--state-dir <path>]
+hpi daemon stop
+hpi daemon restart
 
 Starts or ensures the local daemon and its boot-time service integration.
 
 It resolves and saves the state location, installs or updates the OS service, enables boot startup and restart, starts the daemon, and waits for readiness. If the matching daemon already runs, it checks readiness and returns. Service setup failures and harness recovery failures are explicit. The command exits while the daemon stays running.
 
-"stop" uninstalls the managed systemd service. It disables persistent and runtime startup, requests shutdown, verifies that the service stopped, removes the managed unit, reloads systemd, and verifies removal and daemon unavailability. An already uninstalled service succeeds. Partial cleanup failures return explicit errors; another call retries cleanup. Stop preserves all state, credentials, project files, installed npm packages, and harness desired states. User lingering stays enabled because other user services can require it. Without its unit, PID cannot start automatically at reboot.
+"stop" uninstalls the managed systemd service. It disables persistent and runtime startup, requests shutdown, verifies that the service stopped, removes the managed unit, reloads systemd, and verifies removal and daemon unavailability. An already uninstalled service succeeds. Partial cleanup failures return explicit errors; another call retries cleanup. Stop preserves all state, credentials, project files, installed npm packages, and harness desired states. User lingering stays enabled because other user services can require it. Without its unit, Headless Pi cannot start automatically at reboot.
 
-"restart" requires an existing PID-managed unit and preserves its contents, boot enablement, and saved state directory. It restarts that service, including when currently stopped, and waits for the new daemon process to report readiness and complete harness recovery. A missing installation returns "daemon_not_installed" and directs the user to "pid daemon start". Recovery failures are explicit. All active SDK connections and watchers must reconnect after restart.
+"restart" requires an existing unit managed by Headless Pi and preserves its contents, boot enablement, and saved state directory. It restarts that service, including when currently stopped, and waits for the new daemon process to report readiness and complete harness recovery. A missing installation returns "daemon_not_installed" and directs the user to "hpi daemon start". Recovery failures are explicit. All active SDK connections and watchers must reconnect after restart.
 
 Both commands use standalone SDK service operations, without connecting to the daemon first. They support "--json" and accept no state-directory option. Only "start" installs or changes service configuration. Stop removes the saved state-directory choice with the unit; a later start must receive "--state-dir" again to reuse a custom location.
 
 Harnesses
 
-pid harness start [path|id|name] [--name <name>]
-pid harness list
-pid harness stop [harness]
-pid harness destroy [harness]
+hpi harness start [path|id|name] [--name <name>]
+hpi harness list
+hpi harness stop [harness]
+hpi harness destroy [harness]
 
 "start" is idempotent. Harnesses have no model setting or model default. "stop" preserves execution data. "destroy" reconciles to absence before unregistering the harness. A harness reference accepts its ID or name.
 
 Conversations
 
-pid conversation create [-h <harness>] --model <provider/model>
-pid conversation create [-h <harness>] --fork <conversation> [--model <provider/model>]
-pid conversation create [-h <harness>] --fork <conversation> --at <entry> [--model <provider/model>]
+hpi conversation create [-h <harness>] --model <provider/model>
+hpi conversation create [-h <harness>] --fork <conversation> [--model <provider/model>]
+hpi conversation create [-h <harness>] --fork <conversation> --at <entry> [--model <provider/model>]
 
-pid conversation list [-h <harness>] [--limit <n>] [--cursor <token>]
+hpi conversation list [-h <harness>] [--limit <n>] [--cursor <token>]
 
 Creation also accepts repeatable "--add-extension <name>" and "--remove-extension <name>" flags, including when forking.
 
 Creation accepts optional "--request-id <id>" and SDK "requestId". The key is scoped to the harness. Retrying identical creation options returns the original conversation after concurrent requests, an uncertain reply, or a restart. Different options return "request_id_conflict". A private session-scoped native document receipt is committed atomically with creation or fork, without an LMDB index or migration. An omitted fork entry resolves once, at first creation. Without a request ID, every call creates a new conversation.
 
-pid conversation configure [-h <harness>] [-c <conversation>] [--add-extension <name>] [--remove-extension <name>]
-pid conversation configure [-h <harness>] [-c <conversation>] --inherit-extensions
+hpi conversation configure [-h <harness>] [-c <conversation>] [--add-extension <name>] [--remove-extension <name>]
+hpi conversation configure [-h <harness>] [-c <conversation>] --inherit-extensions
 
 "--inherit-extensions" cannot combine with additions or removals. Configuration without extension flags preserves the current policy. The command returns the conversation summary and requires a running harness. No positional conversation target, "--extensions" flag, or exact-list mode is supported.
 
@@ -258,9 +258,9 @@ Pi Durable 1.5.2 implementation constraint: "Harness.open({ readOnly: true })" p
 
 Sending instructions
 
-pid send <message> [-h <harness>] [-c <conversation>]
+hpi send <message> [-h <harness>] [-c <conversation>]
 
-pid send <message> [-h <harness>] [-c <conversation>] \
+hpi send <message> [-h <harness>] [-c <conversation>] \
   [--when-busy <follow-up|steer|reject>] \
   [--when-idle <run|append|reject>] \
   [--request-id <id>] \
@@ -274,11 +274,11 @@ Defaults:
 
 "--when-idle append" adds the message to an idle conversation's context as a native passive write without starting a run. A busy conversation still follows "--when-busy". The same request ID covers both cases.
 
-Without "--wait", return the durable submission ID. With it, wait for settlement. The SDK accepts a caller request ID, and "pid send" also supports "--request-id <id>" for explicit safe retries.
+Without "--wait", return the durable submission ID. With it, wait for settlement. The SDK accepts a caller request ID, and "hpi send" also supports "--request-id <id>" for explicit safe retries.
 
 Activity streaming
 
-pid watch [-h <harness>] [-c <conversation>] [--tree] [--from <now|start|cursor>] [--no-follow]
+hpi watch [-h <harness>] [-c <conversation>] [--tree] [--from <now|start|cursor>] [--no-follow]
 
 Stream normalized committed agent activity from all conversations in the harness, including conversations created by extensions. The optional flag filters one conversation. The SDK exposes the same stream as an async iterable. The CLI renders readable, labeled activity by default. With "--json", it writes exactly one unchanged JSON activity object per stdout line. Human rendering removes terminal control sequences and describes images without printing their base64 data. The activity contract is the same in both modes.
 
@@ -324,17 +324,17 @@ The private version-3 protocol uses acknowledged subscriptions, bounded page req
 
 Execution controls
 
-pid compact [-h <harness>] [-c <conversation>] \
+hpi compact [-h <harness>] [-c <conversation>] \
   [--instructions <text>] [--wait]
 
-pid abort [-h <harness>] [-c <conversation>]
-pid abort [-h <harness>] [-c <conversation>] --background
+hpi abort [-h <harness>] [-c <conversation>]
+hpi abort [-h <harness>] [-c <conversation>] --background
 
 Map to Pi Durable's native compaction and abort operations.
 
 Provider authentication
 
-pid auth login <provider>
+hpi auth login <provider>
 
 Use pi-ai's supported OAuth and API-key authentication mechanisms.
 
@@ -342,11 +342,11 @@ Credentials persist locally and are available to managed harnesses. Registry met
 
 The daemon owns the persistent pi-ai credential store and serializes credential updates and token refresh. The SDK handles authentication interaction with the daemon. Human CLI login uses Inquirer menus and readable browser instructions on stderr. It requires a terminal when a prompt needs input. With "--json", interaction requests use structured stderr and answers come from stdin. Credentials are never printed, and stdout contains only the final result.
 
-Human selection uses arrow keys and Enter. JSON interaction uses the option IDs from the prompt. Secret input and manual callback codes stay hidden, and cancellation restores terminal state. The daemon supplies native provider login options with the app name "PID" and a stable UUID persisted as "auth/.device-id". OpenAI account OAuth requires this installation identity. It is not part of the LMDB registry.
+Human selection uses arrow keys and Enter. JSON interaction uses the option IDs from the prompt. Secret input and manual callback codes stay hidden, and cancellation restores terminal state. The daemon supplies native provider login options with the app name "Headless Pi" and a stable UUID persisted as "auth/.device-id". OpenAI account OAuth requires this installation identity. It is not part of the LMDB registry.
 
 Output and daemon configuration
 
-pid daemon start --state-dir /custom/location
+hpi daemon start --state-dir /custom/location
 
 Only daemon startup accepts the state location. Every other command and SDK client connects to the fixed per-user daemon endpoint.
 
@@ -372,7 +372,7 @@ Every CLI command delegates to the SDK. The CLI parses arguments, handles termin
 
 Agreed SDK surface
 
-The SDK and CLI are independently distributed packages, configured locally as "@elpapi42/pid-sdk" and "@elpapi42/pid-cli". These packages have not been published. The CLI executable remains "pid". "startDaemon(options?)" handles service bootstrap, with optional "stateDir". "stopDaemon({ timeoutMs? }?)" uninstalls the managed service and returns "{ stopped: true }". "restartDaemon({ timeoutMs? }?)" restarts an existing installation and returns "DaemonInfo" after recovery. These are standalone exports. "connect()" connects to the fixed per-user endpoint and returns a client. The client has no state-directory option.
+The SDK and CLI are independently distributed packages, configured locally as "@elpapi42/headless-pi-sdk" and "@elpapi42/headless-pi-cli". These packages have not been published. The CLI executable remains "hpi". "startDaemon(options?)" handles service bootstrap, with optional "stateDir". "stopDaemon({ timeoutMs? }?)" uninstalls the managed service and returns "{ stopped: true }". "restartDaemon({ timeoutMs? }?)" restarts an existing installation and returns "DaemonInfo" after recovery. These are standalone exports. "connect()" connects to the fixed per-user endpoint and returns a client. The client has no state-directory option.
 
 | SDK method | Arguments and behavior |
 | --- | --- |
@@ -398,7 +398,7 @@ Expose stable harness, conversation, entry, submission, and task IDs.
 
 Identifier shapes:
 
-- Harness IDs are exactly six lowercase base36 characters (a-z and 0-9), for example "k7m2qx". PID generates them with Node's cryptographic random-number generator, checks for registry ID/name collisions, and retries before atomic registration. The candidate space has 36^6 = 2,176,782,336 values. The ID is the persisted LMDB key and remains stable across stop/start and restart. Names are optional human-readable aliases. IDs are scoped to this daemon's registry and are not global cross-machine identifiers.
+- Harness IDs are exactly six lowercase base36 characters (a-z and 0-9), for example "k7m2qx". Headless Pi generates them with Node's cryptographic random-number generator, checks for registry ID/name collisions, and retries before atomic registration. The candidate space has 36^6 = 2,176,782,336 values. The ID is the persisted LMDB key and remains stable across stop/start and restart. Names are optional human-readable aliases. IDs are scoped to this daemon's registry and are not global cross-machine identifiers.
 - Conversation IDs retain Pi Durable's native numeric IDs, for example 42. They are scoped to one harness's SQLite storage, stable across restart, and not necessarily consecutive.
 - Entry, task, and submission IDs also retain native numeric IDs. Tool call IDs and caller-provided request IDs remain strings.
 - A conversation is addressed by the pair of harness reference (six-character ID or name) and native conversation ID. Different harnesses may contain the same conversation number. Forks receive a new native conversation ID in their harness.
@@ -420,7 +420,7 @@ MVP targets one Unix-like host supporting ZeroMQ IPC. That host can be a local m
 
 8. External Applications
 
-PID is independent of its consumers.
+Headless Pi is independent of its consumers.
 
 Possible integrations:
 
@@ -443,7 +443,7 @@ Gateways communicate exclusively through the SDK. They do not embed Pi Durable o
 - Automatic skills, system-prompt, or "AGENTS.md" loading.
 - Global extensions or agent profiles.
 - Custom provider implementations.
-- Managed cloud infrastructure, remote client transports, or multi-machine orchestration. Running PID on one cloud VM through local IPC is supported.
+- Managed cloud infrastructure, remote client transports, or multi-machine orchestration. Running Headless Pi on one cloud VM through local IPC is supported.
 - Full exposure of every native Pi Durable API.
 - Dedicated transcript-history browsing commands.
 - Multiple daemon instances per OS user, automatic state-directory migration, and infrastructure-style manifests or planning.
@@ -472,22 +472,22 @@ End goal: Turn Pi Durable into an always-on, local, multi-client agent runtime w
 
 Optional MCP extension
 
-The repository supplies a standalone native extension in "extensions/mcp", copied and installed manually into "<cwd>/.pid/extensions/mcp". It depends on the official "@earendil-works/pi-mcp" client independently of the PID SDK and CLI. PID has no MCP-specific API or extension lifecycle contract.
+The repository supplies a standalone native extension in "extensions/mcp", copied and installed manually into "<cwd>/.hpi/extensions/mcp". It depends on the official "@earendil-works/pi-mcp" client independently of the Headless Pi SDK and CLI. Headless Pi has no MCP-specific API or extension lifecycle contract.
 
-The extension named "mcp" reads only "<cwd>/.pid/mcp.json" with an "mcpServers" object. Every configured server loads at daemon startup, and tools register before Durable recovery. Conversation selection enables or disables the whole extension. All MCP tools use "callers: [tools]" and "replay: unsafe". They are called through codemode and uncertain external calls are not automatically repeated.
+The extension named "mcp" reads only "<cwd>/.hpi/mcp.json" with an "mcpServers" object. Every configured server loads at daemon startup, and tools register before Durable recovery. Conversation selection enables or disables the whole extension. All MCP tools use "callers: [tools]" and "replay: unsafe". They are called through codemode and uncertain external calls are not automatically repeated.
 
 Its own "manage.mjs" script supports add, list, login, and remove. Add receives an HTTP endpoint or a stdio command, connects, discovers tools, and completes OAuth when required before saving configuration. Login reauthorizes an existing HTTP server. Secret header input is hidden. OAuth credentials and script-supplied secret headers live outside the workspace in private, endpoint-bound files under the user's data directory. Refresh updates use cross-process locking. The script does not install MCP server packages.
 
-Add and login support the generic "client_credentials" grant with an explicit token endpoint, client ID, and scopes. Client secrets are requested through hidden input and saved with access tokens in private storage. The runtime requests replacement tokens before use near expiry, or after a rejected token, under the same cross-process lock. HTTP Basic and form-body client authentication are supported. Token endpoints require HTTPS outside loopback and redirects are refused. No provider-specific setup helper or PID API is required. A successful explicit grant switch replaces the previous local authentication. Configuration changes still require a daemon restart; token renewal does not.
+Add and login support the generic "client_credentials" grant with an explicit token endpoint, client ID, and scopes. Client secrets are requested through hidden input and saved with access tokens in private storage. The runtime requests replacement tokens before use near expiry, or after a rejected token, under the same cross-process lock. HTTP Basic and form-body client authentication are supported. Token endpoints require HTTPS outside loopback and redirects are refused. No provider-specific setup helper or Headless Pi API is required. A successful explicit grant switch replaces the previous local authentication. Configuration changes still require a daemon restart; token renewal does not.
 
-Configuration remains editable without the script. HTTP URLs and stdio programs are supported; raw sockets require an adapter. Changes take effect through "pid daemon restart", without hot reload or per-server extension selection. Failed discovery fails the affected harness startup. The extension owns its connections and signal cleanup. Connections remain loaded until daemon shutdown, including after a harness stops. Provider authorization is not revoked by removing local configuration.
+Configuration remains editable without the script. HTTP URLs and stdio programs are supported; raw sockets require an adapter. Changes take effect through "hpi daemon restart", without hot reload or per-server extension selection. Failed discovery fails the affected harness startup. The extension owns its connections and signal cleanup. Connections remain loaded until daemon shutdown, including after a harness stops. Provider authorization is not revoked by removing local configuration.
 
 11. Project Structure and Package Boundaries
 
 Use one npm-workspaces repository with two independently publishable packages:
 
 ```text
-pid/
+headless-pi/
 ├── vision.md
 ├── package.json                 # Private workspace root
 ├── package-lock.json
@@ -515,7 +515,7 @@ pid/
 │       ├── package.json
 │       ├── tsconfig.json
 │       ├── src/
-│       │   ├── main.ts           # pid executable
+│       │   ├── main.ts           # hpi executable
 │       │   ├── commands.ts       # Commander definitions and SDK calls
 │       │   ├── output.ts         # Human results, activity, and errors
 │       │   └── auth.ts           # Inquirer and structured JSON interaction
@@ -539,31 +539,31 @@ Compile TypeScript to JavaScript before publication. Publish the SDK's JavaScrip
 ```json
 {
   "bin": {
-    "pid": "./dist/main.js"
+    "hpi": "./dist/main.js"
   }
 }
 ```
 
-The CLI entry starts with "#!/usr/bin/env node". A global npm installation exposes the "pid" command. Node.js remains a runtime requirement. Installing either package, importing the SDK, or calling "connect()" does not install a service or start the daemon. Service setup occurs only through explicit "startDaemon()" or "pid daemon start".
+The CLI entry starts with "#!/usr/bin/env node". A global npm installation exposes the "hpi" command. Node.js remains a runtime requirement. Installing either package, importing the SDK, or calling "connect()" does not install a service or start the daemon. Service setup occurs only through explicit "startDaemon()" or "hpi daemon start".
 
 On Linux, "startDaemon()" performs this sequence through the SDK's bootstrap module:
 
 1. Resolve the configured state directory, the actual Node.js executable, and the installed SDK's compiled daemon entry point. Reject a conflicting state-directory request before changing service configuration. Use absolute executable paths from a persistent installation, independent of the current working directory and interactive shell PATH.
-2. Resolve the user unit path as "$XDG_CONFIG_HOME/systemd/user/pid.service", defaulting to "~/.config/systemd/user/pid.service". Create the parent directory if needed.
-3. Generate the persistent service definition with the selected state path and correctly escaped unit values. Write a changed definition atomically. The service executes the daemon module directly, rather than invoking "pid daemon start" recursively.
-4. Run "systemctl --user daemon-reload" after a unit-file change, then "systemctl --user enable --now pid.service" to enable and start the service.
+2. Resolve the user unit path as "$XDG_CONFIG_HOME/systemd/user/hpi.service", defaulting to "~/.config/systemd/user/hpi.service". Create the parent directory if needed.
+3. Generate the persistent service definition with the selected state path and correctly escaped unit values. Write a changed definition atomically. The service executes the daemon module directly, rather than invoking "hpi daemon start" recursively.
+4. Run "systemctl --user daemon-reload" after a unit-file change, then "systemctl --user enable --now hpi.service" to enable and start the service.
 5. Configure user lingering with "loginctl enable-linger" when needed for boot before login and operation after logout. Permission or service-configuration failures return structured errors instead of claiming boot integration succeeded.
-6. Wait for the daemon's ZeroMQ endpoint to report readiness before returning. A started systemd unit alone is not proof that PID is ready to accept commands.
+6. Wait for the daemon's ZeroMQ endpoint to report readiness before returning. A started systemd unit alone is not proof that Headless Pi is ready to accept commands.
 
 Example unit for the default state directory, with illustrative executable paths replaced by the installer:
 
 ```ini
 [Unit]
-Description=PID daemon
+Description=Headless Pi daemon
 
 [Service]
 Type=exec
-ExecStart=/absolute/path/to/node /absolute/path/to/installed-sdk/dist/daemon/main.js --state-dir %h/.pid
+ExecStart=/absolute/path/to/node /absolute/path/to/installed-sdk/dist/daemon/main.js --state-dir %h/.hpi
 Restart=always
 RestartSec=3s
 KillMode=control-group
@@ -573,9 +573,9 @@ UMask=0077
 WantedBy=default.target
 ```
 
-The daemon stays in the foreground while systemd supervises its process. "Restart=always" requests automatic restart after process exit, subject to systemd's service limits. An explicit "systemctl --user stop pid.service" still stops the service. The daemon handles termination by closing its hosted harnesses and storage so native execution state can resume on the next start.
+The daemon stays in the foreground while systemd supervises its process. "Restart=always" requests automatic restart after process exit, subject to systemd's service limits. An explicit "systemctl --user stop hpi.service" still stops the service. The daemon handles termination by closing its hosted harnesses and storage so native execution state can resume on the next start.
 
-Bootstrap is idempotent. If the matching service already runs with unchanged configuration and boot integration is complete, check readiness and return without rewriting its unit or restarting it. A running process alone does not prove that the service is enabled or user lingering is configured; complete missing setup steps or return their errors. Updating a unit requires "daemon-reload". Applying a changed executable configuration to a running process also requires an explicit "systemctl --user restart pid.service", followed by the readiness check. A conflicting state-directory request follows the existing "state_dir_conflict" rule.
+Bootstrap is idempotent. If the matching service already runs with unchanged configuration and boot integration is complete, check readiness and return without rewriting its unit or restarting it. A running process alone does not prove that the service is enabled or user lingering is configured; complete missing setup steps or return their errors. Updating a unit requires "daemon-reload". Applying a changed executable configuration to a running process also requires an explicit "systemctl --user restart hpi.service", followed by the readiness check. A conflicting state-directory request follows the existing "state_dir_conflict" rule.
 
 The SDK serializes start, stop, and restart through the same separate kernel lock and private bootstrap process entry. A changed unit retains a pending-readiness comment until setup and recovery succeed. A later call retries an interrupted application. Clearing that comment also reloads the unit. Service control refuses unmarked, symlinked, foreign-owned unit files and units loaded from another location. Restart validates readiness against systemd's MainPID and the saved state directory. Stop verifies shutdown and boot disablement before deleting the unit, then verifies its absence. Service command, file-removal, timeout, and recovery failures are reported instead of claiming success. No service-control operation modifies harness desired states.
 

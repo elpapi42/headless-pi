@@ -14,7 +14,7 @@ test(
   "Durable's public storage boundary atomically retains an entry and a recoverable outbox after SIGKILL",
   { timeout: 10000 },
   async () => {
-    const directory = await mkdtemp(join(tmpdir(), "pid-capture-proof-"));
+    const directory = await mkdtemp(join(tmpdir(), "hpi-capture-proof-"));
     const file = join(directory, "session.sqlite");
     let storage;
     let child;
@@ -39,13 +39,13 @@ test(
           `
 import {openNodeSqliteStorage} from '@earendil-works/pi-durable/storage/sqlite/node';
 import {BACKGROUND_CONTEXT as context} from '@earendil-works/chord/context';
-const storage=await openNodeSqliteStorage(process.env.PID_CAPTURE_FILE);
+const storage=await openNodeSqliteStorage(process.env.HPI_CAPTURE_FILE);
 const entryId=await storage.mintId();
 const outboxId=await storage.mintId();
 let commit;
 await storage.commit([[
- {type:'entry',value:{id:entryId,conversationId:Number(process.env.PID_CAPTURE_CONVERSATION),kind:'pid.proof',model:[{role:'user',content:'durable entry',timestamp:0}]}},
- {type:'document.create',record:{id:outboxId,kind:'pid.activity.outbox',scope:{kind:'session'},key:String(outboxId)},content:{kind:'base',version:1,value:{entryId}}}
+ {type:'entry',value:{id:entryId,conversationId:Number(process.env.HPI_CAPTURE_CONVERSATION),kind:'hpi.proof',model:[{role:'user',content:'durable entry',timestamp:0}]}},
+ {type:'document.create',record:{id:outboxId,kind:'hpi.activity.outbox',scope:{kind:'session'},key:String(outboxId)},content:{kind:'base',version:1,value:{entryId}}}
 ]],(_,seq)=>{commit=seq},context);
 console.log(JSON.stringify({entryId,outboxId,commit}));
 setInterval(()=>{},1000);
@@ -55,8 +55,8 @@ setInterval(()=>{},1000);
           cwd: process.cwd(),
           env: {
             ...process.env,
-            PID_CAPTURE_FILE: file,
-            PID_CAPTURE_CONVERSATION: String(conversation.id),
+            HPI_CAPTURE_FILE: file,
+            HPI_CAPTURE_CONVERSATION: String(conversation.id),
           },
           stdio: ["ignore", "pipe", "pipe"],
         },
@@ -99,7 +99,7 @@ setInterval(()=>{},1000);
               type: "document.create",
               record: {
                 id: rejectedId,
-                kind: "pid.activity.outbox",
+                kind: "hpi.activity.outbox",
                 scope: { kind: "session" },
                 key: String(rejectedId),
               },
@@ -141,7 +141,7 @@ setInterval(()=>{},1000);
 );
 
 test(
-  "PID recovers supplemental payload and entry references after SIGKILL between SQLite and LMDB",
+  "Headless Pi recovers supplemental payload and entry references after SIGKILL between SQLite and LMDB",
   { timeout: 10000 },
   async () => {
     const { ActivityStore } = await import("../dist/daemon/activity-store.js");
@@ -149,7 +149,7 @@ test(
       "../dist/daemon/activity-capture.js"
     );
     const { historyPage } = await import("../dist/daemon/history.js");
-    const directory = await mkdtemp(join(tmpdir(), "pid-outbox-crash-"));
+    const directory = await mkdtemp(join(tmpdir(), "hpi-outbox-crash-"));
     const file = join(directory, "session.sqlite");
     let storage, child, history;
     try {
@@ -175,8 +175,8 @@ import {openNodeSqliteStorage} from '@earendil-works/pi-durable/storage/sqlite/n
 import {BACKGROUND_CONTEXT as context} from '@earendil-works/chord/context';
 import {ActivityStore} from './packages/sdk/dist/daemon/activity-store.js';
 import {ActivityCapture} from './packages/sdk/dist/daemon/activity-capture.js';
-const raw=await openNodeSqliteStorage(process.env.PID_CAPTURE_FILE);
-const history=ActivityStore.open(process.env.PID_CAPTURE_FILE+'.activity');
+const raw=await openNodeSqliteStorage(process.env.HPI_CAPTURE_FILE);
+const history=ActivityStore.open(process.env.HPI_CAPTURE_FILE+'.activity');
 const capture=new ActivityCapture(raw,history.store,'crash1');
 await capture.recover();
 const entry=await raw.mintId(); const document=await raw.mintId();
@@ -186,8 +186,8 @@ history.store.ingest=async(harness,seq,items)=>{
  await new Promise(()=>{});
 };
 await capture.wrap().commit([[
- {type:'entry',value:{id:entry,conversationId:Number(process.env.PID_CAPTURE_CONVERSATION),kind:'pid.test',model:[{role:'assistant',content:[{type:'thinking',thinking:'reasoning'},{type:'text',text:'response'}],timestamp:0}]}},
- {type:'document.create',record:{id:document,kind:'pi.live',key:'crash-proof',scope:{kind:'conversation',conversationId:Number(process.env.PID_CAPTURE_CONVERSATION)},history:'latest',fork:'initial'},content:{kind:'base',version:1,value:{runFailure:{reason:'generation_failed',detail:'retained error'}}}}
+ {type:'entry',value:{id:entry,conversationId:Number(process.env.HPI_CAPTURE_CONVERSATION),kind:'hpi.test',model:[{role:'assistant',content:[{type:'thinking',thinking:'reasoning'},{type:'text',text:'response'}],timestamp:0}]}},
+ {type:'document.create',record:{id:document,kind:'pi.live',key:'crash-proof',scope:{kind:'conversation',conversationId:Number(process.env.HPI_CAPTURE_CONVERSATION)},history:'latest',fork:'initial'},content:{kind:'base',version:1,value:{runFailure:{reason:'generation_failed',detail:'retained error'}}}}
 ]],()=>{},context);
 setInterval(()=>{},1000);
 `,
@@ -196,8 +196,8 @@ setInterval(()=>{},1000);
           cwd: process.cwd(),
           env: {
             ...process.env,
-            PID_CAPTURE_FILE: file,
-            PID_CAPTURE_CONVERSATION: String(conversation.id),
+            HPI_CAPTURE_FILE: file,
+            HPI_CAPTURE_CONVERSATION: String(conversation.id),
           },
           stdio: ["ignore", "pipe", "pipe"],
         },
@@ -260,7 +260,7 @@ setInterval(()=>{},1000);
           await storage.scanDocuments(
             {
               scope: { kind: "session" },
-              kind: "pid.activity.outbox",
+              kind: "hpi.activity.outbox",
               at: "current",
             },
             64,
@@ -309,7 +309,7 @@ setInterval(()=>{},1000);
           await storage.scanDocuments(
             {
               scope: { kind: "session" },
-              kind: "pid.activity.outbox",
+              kind: "hpi.activity.outbox",
               at: "current",
             },
             64,

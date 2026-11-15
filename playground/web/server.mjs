@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { once } from "node:events";
 import { isAbsolute } from "node:path";
 import { pathToFileURL } from "node:url";
-import { connect, PidError } from "@elpapi42/pid-sdk";
+import { connect, HpiError } from "@elpapi42/headless-pi-sdk";
 
 const assets = new Map([
   ["/", ["index.html", "text/html; charset=utf-8"]],
@@ -12,16 +12,16 @@ const assets = new Map([
 ]);
 function text(value, field) {
   if (typeof value !== "string" || !value.trim())
-    throw new PidError("invalid_argument", `${field} is required`);
+    throw new HpiError("invalid_argument", `${field} is required`);
   return value;
 }
 function positive(value, field) {
   if (!/^[1-9]\d*$/.test(String(value)) || !Number.isSafeInteger(Number(value)))
-    throw new PidError("invalid_argument", `${field} must be a positive integer`);
+    throw new HpiError("invalid_argument", `${field} must be a positive integer`);
   return Number(value);
 }
 function errorInfo(error) {
-  return error instanceof PidError ? error.toJSON() : {
+  return error instanceof HpiError ? error.toJSON() : {
     code: "operation_failed", message: error instanceof Error ? error.message : String(error),
   };
 }
@@ -31,20 +31,20 @@ function json(response, status, value) {
 }
 async function body(request) {
   if (request.headers["content-type"]?.split(";")[0] !== "application/json")
-    throw new PidError("invalid_argument", "Use application/json");
+    throw new HpiError("invalid_argument", "Use application/json");
   let size = 0;
   const chunks = [];
   for await (const chunk of request) {
     size += chunk.length;
     if (size <= 1024 * 1024) chunks.push(chunk);
   }
-  if (size > 1024 * 1024) throw new PidError("request_too_large", "Request exceeds 1 MiB");
+  if (size > 1024 * 1024) throw new HpiError("request_too_large", "Request exceeds 1 MiB");
   try {
     const value = JSON.parse(Buffer.concat(chunks).toString("utf8"));
     if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error();
     return value;
   } catch {
-    throw new PidError("invalid_argument", "Expected a JSON object");
+    throw new HpiError("invalid_argument", "Expected a JSON object");
   }
 }
 
@@ -102,7 +102,7 @@ export function createWebServer() {
         result = await client.harnesses.list();
       } else if (request.method === "POST" && url.pathname === "/api/harnesses") {
         const path = text(data.path, "path");
-        if (!isAbsolute(path)) throw new PidError("invalid_argument", "Use an absolute project directory");
+        if (!isAbsolute(path)) throw new HpiError("invalid_argument", "Use an absolute project directory");
         result = await client.harnesses.start(path, { name: data.name || undefined });
       } else if (request.method === "POST" && /^\/api\/harnesses\/[^/]+\/(start|stop|restart|destroy)$/.test(url.pathname)) {
         const [, , , encoded, action] = url.pathname.split("/");
@@ -117,7 +117,7 @@ export function createWebServer() {
         });
       } else if (request.method === "POST" && url.pathname === "/api/conversations") {
         if (data.at !== undefined && data.fork === undefined)
-          throw new PidError("invalid_argument", "at requires fork");
+          throw new HpiError("invalid_argument", "at requires fork");
         const options = data.fork === undefined
           ? { model: text(data.model, "model") }
           : { fork: positive(data.fork, "fork"), ...(data.at === undefined ? {} : { at: positive(data.at, "at") }), ...(data.model ? { model: data.model } : {}) };
@@ -136,7 +136,7 @@ export function createWebServer() {
         const from=url.searchParams.get("from");
         const follow=url.searchParams.get("follow");
         if(url.searchParams.has("after") || (follow!==null && !["true","false"].includes(follow)))
-          throw new PidError("invalid_argument","Invalid activity stream options");
+          throw new HpiError("invalid_argument","Invalid activity stream options");
         subscription = await client.watch(harness, { conversationId: conversation,from:from??"now",follow:follow!=="false" });
         response.writeHead(200, { "Content-Type": "text/event-stream; charset=utf-8", Connection: "keep-alive" });
         const write = async (event, value) => {
@@ -178,7 +178,7 @@ export async function startWeb(port = 4310) {
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const server = await startWeb(Number(process.env.PORT ?? 4310));
-  console.log(`PID playground: http://127.0.0.1:${server.address().port}`);
+  console.log(`Headless Pi playground: http://127.0.0.1:${server.address().port}`);
   const stop = () => { server.closeAllConnections(); server.close(); };
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);

@@ -130,7 +130,7 @@ async function refresh(preferredHarness = state.harness?.id, preferredConversati
   } catch (error) {
     if (state.harnessRequest !== request || (!applied && state.selection !== selection)) return;
     $("daemon-status").textContent = "Daemon unavailable"; $("daemon-status").classList.remove("online");
-    disconnect(); $("stream-status").textContent = "Daemon unavailable. Run pid daemon start, then refresh."; showError(error);
+    disconnect(); $("stream-status").textContent = "Daemon unavailable. Run hpi daemon start, then refresh."; showError(error);
   }
 }
 function renderHarnesses() {

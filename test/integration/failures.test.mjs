@@ -32,7 +32,7 @@ test(
   "lost send acknowledgment retains request ID, retry deduplicates, and slow watch readers pull persisted pages without stopping execution",
   { timeout: 20000 },
   async () => {
-    const directory = await mkdtemp(join(tmpdir(), "pid-failures-"));
+    const directory = await mkdtemp(join(tmpdir(), "hpi-failures-"));
     const previous = process.env.XDG_RUNTIME_DIR;
     process.env.XDG_RUNTIME_DIR = join(directory, "run");
     const cwd = join(directory, "project");
@@ -138,7 +138,7 @@ test(
       0,
       "permission failure proof requires an unprivileged user",
     );
-    const directory = await mkdtemp(join(tmpdir(), "pid-delete-"));
+    const directory = await mkdtemp(join(tmpdir(), "hpi-delete-"));
     const previous = process.env.XDG_RUNTIME_DIR;
     process.env.XDG_RUNTIME_DIR = join(directory, "run");
     const cwd = join(directory, "project");

@@ -13,13 +13,13 @@ import {
   runtimeDirectory,
   unitPath,
 } from "./paths.js";
-import { PidError } from "./protocol.js";
+import { HpiError } from "./protocol.js";
 import type { DaemonInfo } from "./types.js";
 const execute = promisify(execFile);
-const marker = "# Managed by PID v1\n";
+const marker = "# Managed by Headless Pi v1\n";
 export function unitQuote(value: string): string {
   if (value.includes("\0"))
-    throw new PidError("invalid_path", "Paths cannot contain NUL");
+    throw new HpiError("invalid_path", "Paths cannot contain NUL");
   return (
     '"' +
     value
@@ -38,7 +38,7 @@ export function renderUnit(
   node = process.execPath,
   daemon = fileURLToPath(new URL("./daemon/main.js", import.meta.url)),
 ): string {
-  return `${marker}# StateDir: ${Buffer.from(stateDir).toString("base64url")}\n[Unit]\nDescription=PID daemon\n\n[Service]\nType=exec\nExecStart=${unitQuote(node)} ${unitQuote(daemon)} --state-dir ${unitQuote(stateDir)}\nEnvironment=${unitQuote("XDG_RUNTIME_DIR=" + dirname(runtimeDirectory()))}\nRestart=always\nRestartSec=3s\nKillMode=control-group\nUMask=0077\n\n[Install]\nWantedBy=default.target\n`;
+  return `${marker}# StateDir: ${Buffer.from(stateDir).toString("base64url")}\n[Unit]\nDescription=Headless Pi daemon\n\n[Service]\nType=exec\nExecStart=${unitQuote(node)} ${unitQuote(daemon)} --state-dir ${unitQuote(stateDir)}\nEnvironment=${unitQuote("XDG_RUNTIME_DIR=" + dirname(runtimeDirectory()))}\nRestart=always\nRestartSec=3s\nKillMode=control-group\nUMask=0077\n\n[Install]\nWantedBy=default.target\n`;
 }
 async function probe(): Promise<DaemonInfo | undefined> {
   const client = new Connection(700);
@@ -46,7 +46,7 @@ async function probe(): Promise<DaemonInfo | undefined> {
     return await client.open();
   } catch (error) {
     if (
-      error instanceof PidError &&
+      error instanceof HpiError &&
       ["protocol_mismatch", "ipc_path_too_long"].includes(error.code)
     )
       throw error;
@@ -73,7 +73,7 @@ async function command(
       result.stdout?.includes("LoadState=not-found")
     )
       return result.stdout.trim();
-    throw new PidError("service_setup_failed", `Could not ${step}`, {
+    throw new HpiError("service_setup_failed", `Could not ${step}`, {
       command: [program, ...args],
     });
   }
@@ -102,16 +102,16 @@ async function bootstrap<T>(
 ): Promise<T> {
   for (const key of Object.keys(options))
     if (key !== "timeoutMs" && !(action === "start" && key === "stateDir"))
-      throw new PidError(
+      throw new HpiError(
         "invalid_argument", `Unsupported daemon ${action} option ${key}`,
       );
   if (
     options.timeoutMs !== undefined &&
     (!Number.isSafeInteger(options.timeoutMs) || options.timeoutMs < 1)
   )
-    throw new PidError("invalid_argument", "timeoutMs must be a positive integer");
+    throw new HpiError("invalid_argument", "timeoutMs must be a positive integer");
   if (process.platform !== "linux")
-    throw new PidError(
+    throw new HpiError(
       "unsupported_platform",
       "Daemon bootstrap currently requires Linux with systemd and util-linux flock",
     );
@@ -142,16 +142,16 @@ async function bootstrap<T>(
       try {
         const result = JSON.parse(line);
         if (result.error?.code)
-          throw new PidError(
+          throw new HpiError(
             result.error.code,
             result.error.message,
             result.error.details,
           );
       } catch (parsed) {
-        if (parsed instanceof PidError) throw parsed;
+        if (parsed instanceof HpiError) throw parsed;
       }
     }
-    throw new PidError(
+    throw new HpiError(
       "service_setup_failed",
       "Daemon service setup could not complete",
     );
@@ -162,14 +162,14 @@ async function managedUnit(): Promise<string | undefined> {
   try {
     const info = await lstat(file);
     if (!info.isFile() || info.isSymbolicLink() || info.uid !== process.getuid?.())
-      throw new PidError(
+      throw new HpiError(
         "service_conflict",
-        "pid.service is not a PID-managed unit file owned by this user",
+        "hpi.service is not a unit file managed by Headless Pi and owned by this user",
       );
     const content = await readFile(file, "utf8");
     if (!content.startsWith(marker))
-      throw new PidError(
-        "service_conflict", "pid.service exists and is not a PID-managed unit",
+      throw new HpiError(
+        "service_conflict", "hpi.service exists and is not a unit managed by Headless Pi",
       );
     return content;
   } catch (error) {
@@ -192,12 +192,12 @@ async function canonical(file: string): Promise<string> {
 async function removeStartupLinks(): Promise<void> {
   // startDaemon() enables only default.target. Also clean a leftover link if its unit was already deleted.
   for (const root of [dirname(unitPath()), join(dirname(runtimeDirectory()), "systemd", "user")]) {
-    const link = join(root, "default.target.wants", "pid.service");
+    const link = join(root, "default.target.wants", "hpi.service");
     try {
       const info = await lstat(link);
       const target = info.isSymbolicLink() ? resolve(dirname(link), await readlink(link)) : undefined;
       if (info.uid !== process.getuid?.() || target === undefined || await canonical(target) !== await canonical(unitPath()))
-        throw new PidError("service_conflict", "PID startup link points to another unit", { file: link });
+        throw new HpiError("service_conflict", "Headless Pi startup link points to another unit", { file: link });
       const directory = await open(dirname(link), "r");
       try {
         await unlink(link);
@@ -213,9 +213,9 @@ async function removeStartupLinks(): Promise<void> {
 async function serviceState(timeout: number): Promise<ServiceState> {
   const output = await command(
     "systemctl",
-    ["--user", "show", "pid.service",
+    ["--user", "show", "hpi.service",
       "--property=LoadState,ActiveState,MainPID,FragmentPath,UnitFileState"],
-    "inspect pid.service", timeout, true,
+    "inspect hpi.service", timeout, true,
   );
   const fields = Object.fromEntries(output.split("\n").map((line) => {
     const equals = line.indexOf("=");
@@ -226,7 +226,7 @@ async function serviceState(timeout: number): Promise<ServiceState> {
     !/^\d+$/.test(fields.MainPID ?? "") ||
     fields.FragmentPath === undefined || fields.UnitFileState === undefined
   )
-    throw new PidError("service_setup_failed", "Could not read pid.service state");
+    throw new HpiError("service_setup_failed", "Could not read hpi.service state");
   return fields as ServiceState;
 }
 async function checkServiceOwner(
@@ -237,17 +237,17 @@ async function checkServiceOwner(
     state.FragmentPath &&
     await canonical(state.FragmentPath) !== await canonical(unitPath())
   )
-    throw new PidError(
-      "service_conflict", "systemd loaded pid.service from another location",
+    throw new HpiError(
+      "service_conflict", "systemd loaded hpi.service from another location",
       { file: state.FragmentPath },
     );
   if (
     unit === undefined &&
     (state.MainPID !== "0" || !["inactive", "failed"].includes(state.ActiveState))
   )
-    throw new PidError(
+    throw new HpiError(
       "service_conflict",
-      "Cannot verify ownership of a running pid.service without its managed unit file",
+      "Cannot verify ownership of a running hpi.service without its managed unit file",
     );
 }
 async function waitForDaemon(
@@ -259,10 +259,10 @@ async function waitForDaemon(
     const info = await probe();
     if (info && (expectedPid === undefined || info.pid === expectedPid)) {
       if (info.stateDir !== stateDir)
-        throw new PidError("state_dir_conflict", "Daemon started with another state directory");
+        throw new HpiError("state_dir_conflict", "Daemon started with another state directory");
       if (!info.recovering) {
         if (info.errors.length)
-          throw new PidError(
+          throw new HpiError(
             "recovery_failed", "Daemon is reachable but some harnesses failed recovery",
             { errors: info.errors },
           );
@@ -276,7 +276,7 @@ async function waitForDaemon(
       setTimeout(done, Math.max(1, Math.min(150, deadline - Date.now()))),
     );
   } while (Date.now() < deadline);
-  throw new PidError("daemon_not_ready", "The systemd unit started, but PID did not become ready");
+  throw new HpiError("daemon_not_ready", "The systemd unit started, but Headless Pi did not become ready");
 }
 /** Runs only in the bootstrap worker while its process holds bootstrap.lock. */
 export async function controlDaemon(
@@ -287,7 +287,7 @@ export async function controlDaemon(
   const remaining = () => Math.max(1, deadline - Date.now());
   const unit = await managedUnit();
   if (action === "restart" && unit === undefined)
-    throw new PidError("daemon_not_installed", "PID service is not installed. Run pid daemon start.");
+    throw new HpiError("daemon_not_installed", "Headless Pi service is not installed. Run hpi daemon start.");
   await checkServiceOwner(unit, await serviceState(remaining()));
   if (action === "stop" && unit === undefined) await removeStartupLinks();
   await command("systemctl", ["--user", "daemon-reload"], "reload systemd user services", remaining());
@@ -296,26 +296,26 @@ export async function controlDaemon(
     const encoded = unit!.match(/^# StateDir: ([A-Za-z0-9_-]+)$/m)?.[1];
     const stateDir = encoded ? Buffer.from(encoded, "base64url").toString() : "";
     if (!isAbsolute(stateDir) || stateDir.includes("\0"))
-      throw new PidError("service_conflict", "PID service has no valid saved state directory. Run pid daemon start.");
-    await command("systemctl", ["--user", "restart", "pid.service"], "restart pid.service", remaining());
+      throw new HpiError("service_conflict", "Headless Pi service has no valid saved state directory. Run hpi daemon start.");
+    await command("systemctl", ["--user", "restart", "hpi.service"], "restart hpi.service", remaining());
     const state = await serviceState(remaining());
     await checkServiceOwner(unit, state);
     if (state.MainPID === "0")
-      throw new PidError("daemon_not_ready", "pid.service has no running daemon process");
+      throw new HpiError("daemon_not_ready", "hpi.service has no running daemon process");
     return waitForDaemon(stateDir, deadline, Number(state.MainPID));
   }
   if (unit !== undefined) {
-    await command("systemctl", ["--user", "disable", "--now", "pid.service"], "disable and stop pid.service", remaining());
+    await command("systemctl", ["--user", "disable", "--now", "hpi.service"], "disable and stop hpi.service", remaining());
     // Runtime enablement can exist in addition to the persistent links created by startDaemon().
-    await command("systemctl", ["--user", "disable", "--runtime", "pid.service"], "disable runtime startup for pid.service", remaining());
+    await command("systemctl", ["--user", "disable", "--runtime", "hpi.service"], "disable runtime startup for hpi.service", remaining());
     await removeStartupLinks();
     const state = await serviceState(remaining());
     if (state.MainPID !== "0" || !["inactive", "failed"].includes(state.ActiveState))
-      throw new PidError("daemon_still_running", "pid.service did not stop; its unit file was preserved");
+      throw new HpiError("daemon_still_running", "hpi.service did not stop; its unit file was preserved");
     if (["enabled", "enabled-runtime", "alias"].includes(state.UnitFileState))
-      throw new PidError("service_setup_failed", "pid.service is still enabled; its unit file was preserved");
+      throw new HpiError("service_setup_failed", "hpi.service is still enabled; its unit file was preserved");
     if (await managedUnit() !== unit)
-      throw new PidError("service_conflict", "pid.service changed during removal; retry the operation");
+      throw new HpiError("service_conflict", "hpi.service changed during removal; retry the operation");
     const directory = await open(dirname(unitPath()), "r");
     try {
       await unlink(unitPath());
@@ -323,13 +323,13 @@ export async function controlDaemon(
     } finally {
       await directory.close();
     }
-    await command("systemctl", ["--user", "daemon-reload"], "reload systemd after removing pid.service", remaining());
+    await command("systemctl", ["--user", "daemon-reload"], "reload systemd after removing hpi.service", remaining());
   }
   const final = await serviceState(remaining());
   if (final.LoadState !== "not-found" || final.MainPID !== "0" || !["inactive", "failed"].includes(final.ActiveState))
-    throw new PidError("service_setup_failed", "pid.service is still installed or running");
+    throw new HpiError("service_setup_failed", "hpi.service is still installed or running");
   if (await probe())
-    throw new PidError("daemon_still_running", "A daemon is still reachable outside the removed service");
+    throw new HpiError("daemon_still_running", "A daemon is still reachable outside the removed service");
   return { stopped: true };
 }
 export async function configureDaemon(
@@ -339,7 +339,7 @@ export async function configureDaemon(
   } = {},
 ): Promise<DaemonInfo> {
   if (process.platform !== "linux")
-    throw new PidError(
+    throw new HpiError(
       "unsupported_platform",
       "Daemon bootstrap currently requires Linux with systemd and util-linux flock",
     );
@@ -350,12 +350,12 @@ export async function configureDaemon(
     options.stateDir ??
     (saved
       ? Buffer.from(saved, "base64url").toString()
-      : join(homedir(), ".pid"));
+      : join(homedir(), ".hpi"));
   const stateDir = await privateDirectory(absolutePath(requested));
   await prepareRuntimeDirectory();
   const running = await probe();
   if (running && running.stateDir !== stateDir)
-    throw new PidError(
+    throw new HpiError(
       "state_dir_conflict",
       "Another state directory is already served by this user's daemon",
       { running: running.stateDir, requested: stateDir },
@@ -366,7 +366,7 @@ export async function configureDaemon(
     // Keep an interrupted apply distinguishable from a ready configuration on the next SDK call.
     await atomicWrite(
       file,
-      content + "# PID configuration pending readiness\n",
+      content + "# Headless Pi configuration pending readiness\n",
     );
     await command(
       "systemctl",
@@ -376,8 +376,8 @@ export async function configureDaemon(
   }
   await command(
     "systemctl",
-    ["--user", "enable", "--now", "pid.service"],
-    "enable and start pid.service",
+    ["--user", "enable", "--now", "hpi.service"],
+    "enable and start hpi.service",
   );
   const uid = String(process.getuid!());
   const linger = await command(
@@ -398,7 +398,7 @@ export async function configureDaemon(
         "verify user lingering",
       )) !== "yes"
     )
-      throw new PidError(
+      throw new HpiError(
         "linger_not_enabled",
         "Boot-before-login operation was not enabled",
       );
@@ -406,8 +406,8 @@ export async function configureDaemon(
   if (changed && running)
     await command(
       "systemctl",
-      ["--user", "restart", "pid.service"],
-      "restart pid.service with the updated executable configuration",
+      ["--user", "restart", "hpi.service"],
+      "restart hpi.service with the updated executable configuration",
     );
   const info = await waitForDaemon(stateDir, Date.now() + (options.timeoutMs ?? 60000));
   if (changed) {

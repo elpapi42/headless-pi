@@ -616,7 +616,7 @@ export async function run(
       }),
     "  hpi abort\n  hpi abort -h worker -c 2 --background\n  hpi abort -h worker -c 2",
   );
-  const auth = group("auth", "Authenticate a model provider");
+  const auth = group("auth", "Sign in to model providers and manage saved credentials");
   examples(
     auth
       .command("login")
@@ -624,19 +624,65 @@ export async function run(
         "Sign in to a provider. Human mode uses terminal prompts; JSON mode uses structured stderr and stdin answers.",
       )
       .argument("<provider>", "Provider ID, for example openai or openrouter")
-      .action(async (provider: string) => {
+      .option(
+        "--account <name>",
+        "Sign in a second identity for this provider. Its models are <provider>@<name>/<model>.",
+      )
+      .action(async (provider: string, options: { account?: string }) => {
         const receipt = await login(
           await connected(),
           provider,
           json(),
           signal,
+          options.account,
         );
         await report(
           receipt,
           `Signed in to ${output.plain(receipt.provider)} using ${receipt.type === "oauth" ? "OAuth" : "an API key"}. Credentials are saved in the daemon's private auth directory.`,
         );
       }),
-    "  hpi auth login openai\n  hpi auth login openrouter\n  hpi auth login openai --json",
+    "  hpi auth login openai\n  hpi auth login openai --account work\n  hpi auth login openrouter\n  hpi auth login openai --json",
+  );
+  examples(
+    auth
+      .command("list")
+      .description("List saved credentials. Secrets are never shown.")
+      .action(async () => {
+        const items = await (await connected()).auth.list();
+        await report(items, output.credentials(items));
+      }),
+    "  hpi auth list\n  hpi auth list --json",
+  );
+  examples(
+    auth
+      .command("logout")
+      .description(
+        "Remove a saved credential. A named account stops existing, and conversations that use it fail until you sign in again with the same name.",
+      )
+      .argument("<provider>", "Provider ID, for example openai or openai@work")
+      .action(async (provider: string) => {
+        const receipt = await (await connected()).auth.logout(provider);
+        await report(
+          receipt,
+          `Removed the saved credential for ${output.plain(receipt.provider)}.`,
+        );
+      }),
+    "  hpi auth logout openai@work\n  hpi auth logout openrouter --json",
+  );
+  examples(
+    program
+      .command("models")
+      .description(
+        "List the chat models of every configured provider: a saved credential, or configuration in the daemon's environment.",
+      )
+      .option("--provider <id>", "Only this provider, for example openai@work")
+      .action(async (options: { provider?: string }) => {
+        const items = await (await connected()).models.list(
+          options.provider === undefined ? {} : { provider: options.provider },
+        );
+        await report(items, output.models(items));
+      }),
+    "  hpi models\n  hpi models --provider openai\n  hpi models --json",
   );
 
   signal.addEventListener("abort", close, { once: true });

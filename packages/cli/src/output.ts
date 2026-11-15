@@ -5,8 +5,10 @@ import type {
   AuthEvent,
   CompactReceipt,
   ConversationPage,
+  CredentialInfo,
   ErrorInfo,
   HarnessInfo,
+  ModelInfo,
   SendReceipt,
 } from "@elpapi42/headless-pi-sdk";
 
@@ -97,6 +99,32 @@ export function conversations(page: ConversationPage, ref: string): string {
       : "")
   );
 }
+export function credentials(items: CredentialInfo[]): string {
+  if (!items.length)
+    return "No saved credentials. Sign in with: hpi auth login <provider>";
+  return table(
+    ["PROVIDER", "TYPE"],
+    items.map((item) => [
+      item.provider,
+      item.type === "oauth" ? "OAuth" : "API key",
+    ]),
+  );
+}
+export function models(items: ModelInfo[]): string {
+  if (!items.length)
+    return "No models. Sign in to a provider with: hpi auth login <provider>";
+  return table(
+    ["MODEL", "NAME", "CONTEXT", "MAX OUTPUT", "REASONING", "INPUT"],
+    items.map((item) => [
+      item.model,
+      item.name,
+      item.contextWindow,
+      item.maxTokens,
+      item.reasoning ? "yes" : "no",
+      item.input.join(", "),
+    ]),
+  );
+}
 export function sent(
   receipt: SendReceipt,
   harness: string,
@@ -174,6 +202,7 @@ export function failure(detail: ErrorInfo): string {
     activity_overflow:
       "Subscribe again with hpi watch. Activity has no replay.",
     auth_failed: "Check the provider and try hpi auth login <provider> again.",
+    credential_not_found: "List saved credentials with: hpi auth list",
   };
   const request =
     detail.code === "delivery_uncertain" &&

@@ -334,9 +334,16 @@ Map to Pi Durable's native compaction and abort operations.
 
 Provider authentication
 
-hpi auth login <provider>
+hpi auth login <provider> [--account <name>]
+hpi auth list
+hpi auth logout <provider>
+hpi models [--provider <id>]
 
 Use pi-ai's supported OAuth and API-key authentication mechanisms.
+
+pi-ai keeps one credential per provider ID. A named account is therefore a provider of its own, "<provider>@<name>", that reuses the base provider's authentication, model catalog, and request handling. Its models are listed under the account ID, and requests reach the base provider under the base ID, so provider-specific request behavior is unchanged. An account exists exactly while its credential does: the daemon restores accounts from saved credentials before harnesses recover, and logout removes both. There is no rotation, pooling, or fallback between accounts.
+
+"hpi models" lists the chat models of configured providers: a saved credential, or configuration in the daemon's environment.
 
 Credentials persist locally and are available to managed harnesses. Registry metadata must not contain raw access tokens.
 
@@ -387,7 +394,10 @@ The SDK and CLI are independently distributed packages, configured locally as "@
 | "watch(ref, options?)" | Optional "conversationId", "tree", "from", and "follow". Tree mode requires a conversation ID. Resolves after subscription acknowledgment to an "AsyncIterable<Activity>" with "close()". |
 | "compact(ref, conversationId, options?)" | Optional "instructions" and "wait". |
 | "abort(ref, conversationId, options?)" | Optional "background" includes background tasks in the abort. |
-| "auth.login(provider, interaction)" | Interaction callbacks handle authorization URLs and input requests before the final result. |
+| "auth.login(provider, interaction, options?)" | Interaction callbacks handle authorization URLs and input requests before the final result. Optional "account" signs in "provider@account". |
+| "auth.list()" | Saved credentials as provider and type, without secrets. |
+| "auth.logout(provider)" | Removes a saved credential, and the named account that owns it. |
+| "models.list(options?)" | Chat models of configured providers. Optional "provider" restricts the list. |
 | "close()" | Closes this SDK client's subscriptions and connection. |
 
 Every client method that accepts a harness reference resolves either its six-character ID or its registered name through the daemon. A script can address an existing harness without creating or starting it. An unknown reference returns an explicit error, and execution against a stopped harness fails without changing desired state.
@@ -509,6 +519,7 @@ headless-pi/
 │   │   │       ├── store.ts      # LMDB desired state
 │   │   │       ├── harness.ts    # Pi Durable integration
 │   │   │       ├── activities.ts
+│   │   │       ├── accounts.ts   # Named accounts as providers
 │   │   │       └── auth.ts
 │   │   └── test/
 │   └── cli/

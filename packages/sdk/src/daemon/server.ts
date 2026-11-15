@@ -3,7 +3,7 @@ import { chmod } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { Router } from "zeromq";
 import { builtinModels } from "@earendil-works/pi-ai/providers/all";
-import type { Models } from "@earendil-works/pi-ai";
+import type { MutableModels } from "@earendil-works/pi-ai";
 import {
   encode,
   errorInfo,
@@ -23,6 +23,12 @@ import type {
   ConversationOptions,
   ErrorInfo,
 } from "../types.js";
+import {
+  accountProvider,
+  accountRef,
+  isAccount,
+  restoreAccounts,
+} from "./accounts.js";
 import { Credentials } from "./auth.js";
 import { Reconciler } from "./reconciler.js";
 import { Store } from "./store.js";
@@ -78,9 +84,12 @@ const allowed: Record<Request["command"], readonly string[]> = {
   unwatch: ["subscriptionId", "all"],
   compact: ["ref", "conversationId", "instructions", "wait"],
   abort: ["ref", "conversationId", "background"],
-  "auth.login": ["provider"],
+  "auth.login": ["provider", "account"],
   "auth.answer": ["promptId", "answer"],
   "auth.cancel": ["loginId"],
+  "auth.list": [],
+  "auth.logout": ["provider"],
+  "models.list": ["provider"],
 };
 export class Server {
   readonly instanceId = randomUUID();
@@ -107,12 +116,14 @@ export class Server {
     {
       peer: Peer;
       abort: AbortController;
+      provider: string;
     }
   >();
   private readonly timer: NodeJS.Timeout;
   private constructor(
     readonly store: Store,
-    private readonly models: Models,
+    private readonly models: MutableModels,
+    private readonly credentials: Credentials,
     private readonly deviceId: string,
   ) {
     this.reconciler = new Reconciler(
@@ -130,7 +141,7 @@ export class Server {
   static async open(
     stateDir: string,
     options: {
-      models?: Models;
+      models?: MutableModels;
     } = {},
   ): Promise<Server> {
     await prepareRuntimeDirectory();
@@ -142,7 +153,13 @@ export class Server {
         builtinModels({
           credentials,
         });
-      const server = new Server(store, models, await credentials.deviceId());
+      await restoreAccounts(models, credentials);
+      const server = new Server(
+        store,
+        models,
+        credentials,
+        await credentials.deviceId(),
+      );
       try {
         await server.socket.bind(endpoint());
         await chmod(endpoint().slice(6), 0o600);
@@ -330,17 +347,39 @@ export class Server {
     provider: string;
     type: string;
   }> {
-    const provider = textField(request.args.provider, "provider", 128);
+    const ref = accountRef(
+      textField(request.args.provider, "provider", 128),
+      request.args.account === undefined
+        ? undefined
+        : textField(request.args.account, "account", 64),
+    );
+    const provider = ref.id;
     if (this.logins.size >= 16)
       throw new HpiError(
         "auth_limit",
         "Too many active authentication sessions",
       );
-    const registered = this.models.getProvider(provider);
+    let registered = this.models.getProvider(provider);
+    let created = false;
+    if (ref.account !== undefined) {
+      // A failed first login removes the account again, so two logins must not share that window.
+      for (const login of this.logins.values())
+        if (login.provider === provider)
+          throw new HpiError(
+            "auth_in_progress",
+            "Another login for this account is in progress",
+          );
+      const base = registered ? undefined : this.models.getProvider(ref.base);
+      if (base) {
+        registered = accountProvider(base, provider, ref.account);
+        this.models.setProvider(registered);
+        created = true;
+      }
+    }
     if (!registered)
       throw new HpiError("provider_not_found", "Provider is not supported");
     const abort = new AbortController();
-    this.logins.set(request.id, { peer, abort });
+    this.logins.set(request.id, { peer, abort, provider });
     const prompt = async (
       native: import("@earendil-works/pi-ai").AuthPrompt,
     ): Promise<string> => {
@@ -442,6 +481,11 @@ export class Server {
     } finally {
       abort.abort();
       this.logins.delete(request.id);
+      if (
+        created &&
+        !(await this.credentials.read(provider).catch(() => true))
+      )
+        this.models.deleteProvider(provider);
     }
   }
   private async handle(peer: Peer, request: Request): Promise<unknown> {
@@ -708,6 +752,52 @@ export class Server {
         const login = this.logins.get(textField(a.loginId, "loginId", 128));
         if (login?.peer === peer) login.abort.abort();
         return { cancelled: true };
+      }
+      case "auth.list":
+        return (await this.credentials.list())
+          .map(({ providerId, type }) => ({ provider: providerId, type }))
+          .sort((left, right) => left.provider.localeCompare(right.provider));
+      case "auth.logout": {
+        const provider = textField(a.provider, "provider", 128);
+        if (!(await this.credentials.read(provider)))
+          throw new HpiError(
+            "credential_not_found",
+            "No saved credential for this provider",
+          );
+        await this.models.logout(provider);
+        if (isAccount(provider)) this.models.deleteProvider(provider);
+        return { provider, removed: true };
+      }
+      case "models.list": {
+        const only =
+          a.provider === undefined
+            ? undefined
+            : textField(a.provider, "provider", 128);
+        if (only !== undefined && !this.models.getProvider(only))
+          throw new HpiError("provider_not_found", "Provider is not supported");
+        const providers = only
+          ? [only]
+          : this.models.getProviders().map((provider) => provider.id);
+        // One provider with broken ambient configuration must not hide every other provider's models.
+        const available = await Promise.allSettled(
+          providers.map((provider) =>
+            this.models.getAvailable(provider, { signal: peer.abort.signal }),
+          ),
+        );
+        return available.flatMap((result) =>
+          result.status === "rejected"
+            ? []
+            : result.value.map((model) => ({
+                model: `${model.provider}/${model.id}`,
+                provider: model.provider,
+                id: model.id,
+                name: model.name,
+                reasoning: model.reasoning,
+                input: model.input,
+                contextWindow: model.contextWindow,
+                maxTokens: model.maxTokens,
+              })),
+        );
       }
     }
   }

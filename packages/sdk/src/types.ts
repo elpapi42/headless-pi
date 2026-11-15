@@ -192,6 +192,23 @@ export type AuthPrompt =
       }[];
       signal?: AbortSignal;
     };
+/** A saved credential. `provider` is `base@account` for a named account. Never contains secrets. */
+export type CredentialInfo = {
+  provider: string;
+  type: string;
+};
+/** A chat model that a conversation can use now: its provider is configured. */
+export type ModelInfo = {
+  /** `provider/id`, the value conversations accept as `model`. */
+  model: string;
+  provider: string;
+  id: string;
+  name: string;
+  reasoning: boolean;
+  input: string[];
+  contextWindow: number;
+  maxTokens: number;
+};
 export interface AuthInteraction {
   prompt(prompt: AuthPrompt): Promise<string>;
   notify(event: AuthEvent): void;
@@ -252,13 +269,24 @@ export interface Client {
     aborted: true;
   }>;
   auth: {
+    /** `account` signs in a second identity for the provider, saved and addressed as `provider@account`. */
     login(
       provider: string,
       interaction: AuthInteraction,
-    ): Promise<{
+      options?: {
+        account?: string;
+      },
+    ): Promise<CredentialInfo>;
+    list(): Promise<CredentialInfo[]>;
+    /** Removes the saved credential. A named account stops existing with it. */
+    logout(provider: string): Promise<{
       provider: string;
-      type: string;
+      removed: true;
     }>;
+  };
+  models: {
+    /** Chat models of every configured provider, or of one provider. */
+    list(options?: { provider?: string }): Promise<ModelInfo[]>;
   };
   close(): Promise<void>;
 }

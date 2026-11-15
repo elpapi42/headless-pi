@@ -81,7 +81,10 @@ All three operations share the bootstrap lock. Stop and restart reject unsupport
 | `watch(ref, { conversationId?, tree?, from?, follow? }?)` | Acknowledged async iterable with `close()`. Tree mode requires a conversation ID. |
 | `compact(ref, conversationId, { instructions?, wait? }?)` | `{ taskId, outcome?, settlement? }`. |
 | `abort(ref, conversationId, { background? }?)` | Abort native work, optionally including background tasks. |
-| `auth.login(provider, interaction)` | Native authentication, returning `{ provider, type }`. |
+| `auth.login(provider, interaction, { account? }?)` | Native authentication, returning `{ provider, type }`. With `account`, the provider is `provider@account`. |
+| `auth.list()` | Saved credentials as `{ provider, type }[]`, without secrets. |
+| `auth.logout(provider)` | Remove a saved credential. Returns `{ provider, removed: true }`. |
+| `models.list({ provider? }?)` | Chat models of every configured provider, or of one. |
 | `close()` | Close this client's connection and subscriptions. |
 
 Harness IDs have six random lowercase letters or digits, with collision retries. Names are unique. Conversation, entry, task, and submission IDs are native positive integers scoped to a harness. Tool call and request IDs are strings.
@@ -107,6 +110,27 @@ await client.auth.login("openrouter", {
 ```
 
 Prompt types are `text`, `secret`, `manual_code`, and `select`. Event types are `info`, `progress`, `auth_url`, and `device_code`. The daemon owns private persistent credentials and serializes updates and refreshes. Applications must keep prompt answers out of their logs.
+
+### Named accounts
+
+pi-ai keeps one credential per provider ID. To use several identities of one provider, sign in with an account name:
+
+```ts
+await client.auth.login("openai", interaction, { account: "work" });
+// { provider: "openai@work", type: "oauth" }
+await client.conversations.create(ref, { model: "openai@work/gpt-6-sol" });
+```
+
+The account is a provider of its own with the ID `provider@account`. It reuses the base provider's login, token refresh, model catalog, and request handling, and keeps its own credential. `auth.login("openai@work", interaction)` is the same call. The unnamed provider stays separate. An account exists exactly while its credential does: the daemon restores accounts from saved credentials before harnesses start, and `auth.logout("openai@work")` removes both. Conversations that still name a removed account fail until a login under the same name. Names match `[a-z0-9][a-z0-9._-]{0,31}`. A provider with a dynamic model list returns `account_unsupported`. Replies are recorded under the base provider's ID, because the base provider produces them.
+
+### Models
+
+```ts
+const models = await client.models.list();
+// [{ model: "openai/gpt-6-sol", provider: "openai", id: "gpt-6-sol", name, reasoning, input, contextWindow, maxTokens }, ...]
+```
+
+`models.list()` returns the chat models a conversation can use now: those of every provider with a saved credential or with configuration in the daemon's environment, after the provider's own credential rules. `model` is the value `conversations.create` accepts. `{ provider }` restricts the list to one provider and returns `provider_not_found` for an unknown ID. A provider whose configuration check fails is left out. Image and classifier models are not listed.
 
 The daemon supplies the provider with the app name `Headless Pi` and one stable installation UUID saved in `auth/.device-id`. OpenAI account login requires that host identity. The UUID persists across daemon restarts and is separate from the LMDB harness registry.
 

@@ -21,6 +21,9 @@ export const COMMANDS = [
   "auth.login",
   "auth.answer",
   "auth.cancel",
+  "auth.list",
+  "auth.logout",
+  "models.list",
 ] as const;
 export type Command = (typeof COMMANDS)[number];
 export type Request = {

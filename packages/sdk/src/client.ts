@@ -201,6 +201,8 @@ export class Connection implements Client {
         "health",
         "harness.list",
         "conversation.list",
+        "auth.list",
+        "models.list",
         "watch",
         "unwatch",
         "watch.next",
@@ -412,7 +414,7 @@ export class Connection implements Client {
     }
   };
   readonly auth: Client["auth"] = {
-    login: async (provider, interaction) => {
+    login: async (provider, interaction, options = {}) => {
       if (interaction.signal?.aborted)
         throw new HpiError("auth_cancelled", "Authentication cancelled");
       const id = randomUUID();
@@ -422,12 +424,17 @@ export class Connection implements Client {
       };
       interaction.signal?.addEventListener("abort", cancel, { once: true });
       try {
-        return await this.rpc("auth.login", { provider }, 0, id);
+        return await this.rpc("auth.login", { provider, ...options }, 0, id);
       } finally {
         this.interactions.delete(id);
         interaction.signal?.removeEventListener("abort", cancel);
       }
     },
+    list: () => this.rpc("auth.list", {}),
+    logout: (provider) => this.rpc("auth.logout", { provider }),
+  };
+  readonly models: Client["models"] = {
+    list: (options = {}) => this.rpc("models.list", { ...options }),
   };
 }
 export async function connect(

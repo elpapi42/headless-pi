@@ -102,6 +102,7 @@ export async function login(
   provider: string,
   json: boolean,
   signal: AbortSignal,
+  account?: string,
 ): Promise<{ provider: string; type: string }> {
   const answers = json && !process.stdin.isTTY ? new Answers() : undefined;
   let inputFailure: unknown;
@@ -183,7 +184,7 @@ export async function login(
           throw error;
         }
       },
-    });
+    }, account === undefined ? {} : { account });
   } catch (error) {
     throw inputFailure ?? error;
   } finally {

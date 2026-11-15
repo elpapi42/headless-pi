@@ -63,6 +63,8 @@ The CLI uses Commander for commands and help, and Inquirer for terminal prompts.
 
 Every command accepts `--json`, before or after the command. This selects the existing machine contract: one JSON result on stdout, JSON errors on stderr, and JSONL for `watch --json`. Help and version also support `--json`. Existing scripts must add the flag. Machine mode has no colors or interactive widgets. Human activity output removes terminal control sequences from agent text and describes images without printing base64. JSON preserves the original activity data.
 
+Run `hpi models` to list the chat models of every configured provider. To use more than one identity of a provider, sign in with `hpi auth login openai --account work` and select its models as `openai@work/<model>`. `hpi auth list` shows saved credentials and `hpi auth logout <provider>` removes one.
+
 For OpenAI account login, run `hpi auth login openai`, use the arrow keys to choose OAuth, and open the displayed authorization URL. Secrets and manual callback codes stay hidden. Interactive prompts require a terminal. For automation, `auth login --json` writes structured prompts and instructions to stderr and accepts newline-separated answers through stdin. The daemon keeps one stable installation UUID in `auth/.device-id` for provider flows that require a host identity.
 
 See the [CLI reference](packages/cli/README.md), [SDK API and examples](packages/sdk/README.md), and [full specification](vision.md).

@@ -118,6 +118,8 @@ hpi conversation configure -h worker -c 2 --add-extension interactions --remove-
 hpi conversation configure -h worker -c 2 --inherit-extensions
 ```
 
+`hpi conversation configure -c 2 --model provider/model` (SDK: `conversations.configure(ref, id, { model })`) switches a conversation to another model in place: same id, same history, effective at its next model request, also within a run in progress. Creation and configuration refuse a model the daemon does not list (`hpi models`) with `invalid_model`.
+
 Both add/remove flags are repeatable. Each update replaces the previous policy. Configuration requires a running harness and supports existing target inference and `--json`. See the [SDK extension selection contract](packages/sdk/README.md#extension-selection).
 
 Watch emits complete committed `thinking`, `assistant_message`, `user_message`, `image`, `tool_call`, `tool_result`, and `error` objects. Each activity includes an opaque cursor. The default watches new activity. `hpi watch --from start` replays retained history and follows new activity. `--from <cursor>` resumes after a processed activity. `--no-follow` reads a finite snapshot, including stopped harnesses. `--json` emits JSONL. Readers pull bounded pages. Transport loss ends the stream explicitly; clients can resume with their last cursor. There is no token feed.

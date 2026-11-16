@@ -68,7 +68,7 @@ const allowed: Record<Request["command"], readonly string[]> = {
   "harness.stop": ["ref"],
   "harness.destroy": ["ref"],
   "conversation.create": ["ref", "model", "fork", "at", "extensions", "requestId"],
-  "conversation.configure": ["ref", "conversationId", "extensions"],
+  "conversation.configure": ["ref", "conversationId", "extensions", "model"],
   "conversation.list": ["ref", "limit", "cursor"],
   send: [
     "ref",
@@ -562,7 +562,10 @@ export class Server {
       case "conversation.configure":
         return this.reconciler.runtime(ref()).configure(
           idField(a.conversationId),
-          { extensions: a.extensions as ConversationConfiguration["extensions"] },
+          {
+            extensions: a.extensions as ConversationConfiguration["extensions"],
+            ...(a.model === undefined ? {} : { model: textField(a.model, "model", 1024) }),
+          },
         );
       case "send": {
         const whenBusy = a.whenBusy ?? "follow-up";

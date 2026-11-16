@@ -53,6 +53,11 @@ export type ExtensionSelection = {
 export type ConversationConfiguration = {
   /** Replaces the previous policy; null resets to harness defaults. */
   extensions?: ExtensionSelection | null;
+  /**
+   * Switches the conversation to this `provider/model`, which must be a chat model the daemon knows. History and id stay;
+   * it applies at the next model request, also within a run in progress. Forks and children created afterwards inherit it.
+   */
+  model?: string;
 };
 export type ConversationOptions = {
   /** Reuse with identical options after uncertain creation. Scoped to this harness. */

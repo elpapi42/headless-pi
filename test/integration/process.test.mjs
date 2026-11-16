@@ -49,7 +49,8 @@ test(
       client = await ready();
       const harness = await client.harnesses.start(cwd);
       const conversation = await client.conversations.create(harness.id, {
-        model: "openai/not-a-real-model",
+        // A model of the built-in catalog, which creation checks; it never runs here, so no credential is needed.
+        model: "openai/gpt-6-luna",
       });
       const competing = spawn(
         process.execPath,

@@ -73,9 +73,9 @@ All three operations share the bootstrap lock. Stop and restart reject unsupport
 | `harnesses.list()` | All declared harnesses, observed states, and errors. |
 | `harnesses.stop(ref)` | Persist stopped intent, close runtime, preserve data. |
 | `harnesses.destroy(ref)` | Persist absent intent, delete managed data, unregister after cleanup. |
-| `conversations.create(ref, { model, extensions?, requestId? })` | New conversation with `provider/model` and optional add/remove policy. |
+| `conversations.create(ref, { model, extensions?, requestId? })` | New conversation with `provider/model` and optional add/remove policy. The model must be one the daemon knows (`models.list`), or creation fails with `invalid_model`. |
 | `conversations.create(ref, { fork, at?, model?, extensions?, requestId? })` | Native fork, latest entry by default. Inherits model and extension policy unless overridden. |
-| `conversations.configure(ref, conversationId, { extensions? })` | Replace the extension policy, or clear it with `null`. Returns the conversation summary. |
+| `conversations.configure(ref, conversationId, { extensions?, model? })` | Replace the extension policy, or clear it with `null`; switch the model in place. Returns the conversation summary. |
 | `conversations.list(ref, { limit?, cursor? }?)` | `{ items, next? }`, including stopped harnesses. Default page size 50, maximum 500. |
 | `send(ref, conversationId, message, options?)` | `{ submissionId, requestId, settlement? }`. |
 | `watch(ref, { conversationId?, tree?, from?, follow? }?)` | Acknowledged async iterable with `close()`. Tree mode requires a conversation ID. |
@@ -219,6 +219,14 @@ await client.conversations.configure("worker", conversation.id, {
 await client.conversations.configure("worker", conversation.id, {
   extensions: null,
 });
+```
+
+### Model changes
+
+`conversations.configure(ref, id, { model: "provider/model" })` switches an existing conversation to another model. Its id and history stay. Pi Durable applies the model at the conversation's next model request, also within a run in progress; forks and children created afterwards inherit it. The model must be a chat model the daemon knows, or the call fails with `invalid_model`. A fork with `model` is the alternative that leaves the original conversation on its model.
+
+```ts
+await client.conversations.configure("worker", conversation.id, { model: "anthropic/claude-opus-5-5" });
 ```
 
 These examples require the named extensions to be installed. Creation with no policy inherits defaults. A fork instead inherits its parent's policy at the fork point, unless given a replacement. Configuration with an omitted `extensions` field preserves the current policy. An empty object selects unmodified defaults.

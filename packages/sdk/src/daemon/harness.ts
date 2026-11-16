@@ -94,6 +94,7 @@ export class Runtime {
     readonly native: Harness,
     readonly storage: Storage,
     private readonly registry: RegistryReader,
+    private readonly models: HarnessOptions["models"],
     private readonly activities?: Activities,
   ) {}
   static async open(
@@ -229,7 +230,7 @@ export class Runtime {
         },
         context,
       );
-      runtime = new Runtime(native, storage, registry, options.activities);
+      runtime = new Runtime(native, storage, registry, models, options.activities);
       runtime.hooks = hooks;
       // Keep ownership of environments created after open, too.
       runtime.environments = envs;
@@ -324,10 +325,11 @@ export class Runtime {
       receipt.fingerprint = fingerprint;
       receipt.conversationId = id;
     } : undefined;
+    const model = options.model ? this.knownModel(options.model) : undefined;
     const extensions = this.extensionChange(options.extensions);
     const agent = {
       cwd: spec.cwd,
-      ...(options.model ? { model: modelRef(options.model) } : {}),
+      ...(model ? { model } : {}),
       ...(extensions === undefined ? {} : { extensions }),
     };
     let created: Conversation;
@@ -349,7 +351,7 @@ export class Runtime {
         {
           ownership: { kind: "ownerless" },
           agent: {
-            ...(options.model ? { model: modelRef(options.model) } : {}),
+            ...(model ? { model } : {}),
             ...(extensions === undefined ? {} : { extensions }),
           },
           init,
@@ -381,13 +383,30 @@ export class Runtime {
         : { remove: installedExtensions(this.registry, selection.remove) }),
     };
   }
+  /**
+   * Pi Durable applies a new model at the conversation's next model request, also within a run in progress; forks and
+   * children created afterwards inherit it.
+   */
   async configure(
     id: number,
     options: ConversationConfiguration,
   ): Promise<ConversationSummary> {
+    const model = options.model === undefined ? undefined : this.knownModel(options.model);
     const extensions = this.extensionChange(options.extensions);
-    await (await this.conversation(id)).configure({ extensions }, context);
+    await (await this.conversation(id)).configure({ extensions, ...(model ? { model } : {}) }, context);
     return this.summary(id as ConversationId);
+  }
+  /** A model reference that names a chat model the daemon knows, so a typo fails here and not at the next run. */
+  private knownModel(value: string): ReturnType<typeof modelRef> {
+    const ref = modelRef(value);
+    const models = typeof this.models === "function" ? this.models() : this.models;
+    if (!models.getModel(ref.provider, ref.modelId))
+      throw new HpiError(
+        "invalid_model",
+        `Unknown model ${JSON.stringify(value)}. List the available models with \`hpi models\`.`,
+        { model: value },
+      );
+    return ref;
   }
   async list(limit = 50, token?: string): Promise<ConversationPage> {
     if (!Number.isInteger(limit) || limit < 1 || limit > 500)

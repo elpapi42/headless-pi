@@ -376,15 +376,16 @@ export async function run(
   examples(
     extensionOptions(conversationTarget(conversation.command("configure")))
       .description(
-        "Replace a conversation's extension policy. With no extension flags, keep the current policy.",
+        "Change a conversation's model, replace its extension policy, or both. History and id stay; a new model applies at the next model request, also in a run in progress. With no flags, change nothing.",
       )
+      .option("--model <provider/model>", "Switch the conversation to this model (see hpi models)")
       .addOption(
         new Option(
           "--inherit-extensions",
           "Clear the conversation policy and inherit harness defaults",
         ).conflicts(["addExtension", "removeExtension"]),
       )
-      .action(async (options: TargetOptions & ExtensionOptions) => {
+      .action(async (options: TargetOptions & ExtensionOptions & { model?: string }) => {
         const api = await connected();
         const ref = await resolveHarness(
           api, options.harness, "conversation configure",
@@ -393,7 +394,10 @@ export async function run(
           api, ref, options.conversation, "conversation configure",
         );
         const extensions = options.inheritExtensions ? null : extensionEdits(options);
-        const item = await api.conversations.configure(ref, id, { extensions });
+        const item = await api.conversations.configure(ref, id, {
+          extensions,
+          ...(options.model === undefined ? {} : { model: options.model }),
+        });
         const added = extensions?.add?.map(output.plain).join(", ");
         const removed = extensions?.remove?.map(output.plain).join(", ");
         const detail = extensions === undefined
@@ -403,10 +407,10 @@ export async function run(
             : `Extensions: harness defaults${added ? ` + ${added}` : ""}${removed ? ` - ${removed}` : ""}.`;
         await report(
           item,
-          `Conversation ${id} configured on harness ${output.plain(ref)}.\n${detail}`,
+          `Conversation ${id} configured on harness ${output.plain(ref)}.\nModel: ${output.plain(item.model ?? "not configured")}${options.model === undefined ? " (unchanged)" : ""}.\n${detail}`,
         );
       }),
-    "  hpi conversation configure --add-extension interactions\n  hpi conversation configure -h worker -c 2 --add-extension interactions --remove-extension skills\n  hpi conversation configure -h worker -c 2 --inherit-extensions",
+    "  hpi conversation configure -c 2 --model anthropic/claude-opus-5-5\n  hpi conversation configure --add-extension interactions\n  hpi conversation configure -h worker -c 2 --add-extension interactions --remove-extension skills\n  hpi conversation configure -h worker -c 2 --inherit-extensions",
   );
   examples(
     harnessTarget(conversation.command("list"))

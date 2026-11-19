@@ -448,7 +448,7 @@ Gateways communicate exclusively through the SDK. They do not embed Pi Durable o
 
 - HTTP or WebSocket APIs.
 - Built-in third-party gateways.
-- Production web or graphical interfaces. A disposable, local-only SDK playground may support development and testing.
+- Production web or graphical interfaces. Clients of the SDK, such as a local playground, live outside this repository.
 - Built-in agent configuration beyond harness extension defaults and conversation add/remove selection.
 - Automatic skills, system-prompt, or "AGENTS.md" loading.
 - Global extensions or agent profiles.
@@ -482,7 +482,7 @@ End goal: Turn Pi Durable into an always-on, local, multi-client agent runtime w
 
 Optional MCP extension
 
-The repository supplies a standalone native extension in "extensions/mcp", copied and installed manually into "<cwd>/.hpi/extensions/mcp". It depends on the official "@earendil-works/pi-mcp" client independently of the Headless Pi SDK and CLI. Headless Pi has no MCP-specific API or extension lifecycle contract.
+MCP support is a standalone native extension, kept in its own repository and installed manually into "<cwd>/.hpi/extensions/mcp". It depends on the official "@earendil-works/pi-mcp" client independently of the Headless Pi SDK and CLI. Headless Pi has no MCP-specific API or extension lifecycle contract.
 
 The extension named "mcp" reads only "<cwd>/.hpi/mcp.json" with an "mcpServers" object. Every configured server loads at daemon startup, and tools register before Durable recovery. Conversation selection enables or disables the whole extension. All MCP tools use "callers: [tools]" and "replay: unsafe". They are called through codemode and uncertain external calls are not automatically repeated.
 

@@ -69,10 +69,6 @@ For OpenAI account login, run `hpi auth login openai`, use the arrow keys to cho
 
 See the [CLI reference](packages/cli/README.md), [SDK API and examples](packages/sdk/README.md), and [full specification](vision.md).
 
-## Local web playground
-
-Run `npm run web` and open <http://127.0.0.1:4310> to manage harnesses and conversations and view live chat activity through the SDK. It uses your existing daemon and provider login. Run `npm run web:demo` for an isolated, temporary faux-model demo on port 4311 without provider calls. See the [playground instructions](playground/web/README.md). This is a local development client, not a hosted service.
-
 ## Extensions and activity
 
 Headless Pi discovers local extension entry points inside `<cwd>/.hpi/extensions/`:
@@ -150,7 +146,3 @@ hpi daemon stop
 Stopped conversation listing uses `Harness.open({ readOnly: true })` and does not resume native tasks. Pi Durable 1.5.2 still writes SQLite migration bookkeeping when opening storage. That operation therefore needs filesystem write access to the database.
 
 The test suite checks real systemd crash restart and durable submission recovery. A physical host reboot has not been tested. The persistent unit and lingering setup cover the boot configuration path.
-
-## Optional MCP extension
-
-The [standalone MCP extension](extensions/mcp/README.md) adds HTTP and stdio MCP tools exclusively through codemode. It has its own file configuration, combined add/authentication script, and dependencies. Install it manually in a workspace's `.hpi/extensions/mcp` folder. Apply configuration changes with `hpi daemon restart`.

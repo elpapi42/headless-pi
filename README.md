@@ -143,6 +143,6 @@ hpi daemon stop
 
 `hpi daemon restart` preserves the service configuration and state directory, restarts the existing service, and waits for daemon readiness and harness recovery. Missing installation returns `daemon_not_installed`; use `hpi daemon start` to reinstall. Stop and restart support `--json` and accept no `--state-dir`. After uninstall, pass a custom state directory to start again to reuse it. The SDK exposes `stopDaemon({ timeoutMs? })` and `restartDaemon({ timeoutMs? })` alongside `startDaemon()`, without requiring `connect()`. All three operations share the bootstrap lock and refuse unrelated services.
 
-Stopped conversation listing uses `Harness.open({ readOnly: true })` and does not resume native tasks. Pi Durable 1.5.2 still writes SQLite migration bookkeeping when opening storage. That operation therefore needs filesystem write access to the database.
+Stopped conversation listing uses `Harness.open({ readOnly: true })` and does not resume native tasks. Pi Durable 1.6.0 still writes SQLite migration bookkeeping when opening storage. That operation therefore needs filesystem write access to the database.
 
 The test suite checks real systemd crash restart and durable submission recovery. A physical host reboot has not been tested. The persistent unit and lingering setup cover the boot configuration path.

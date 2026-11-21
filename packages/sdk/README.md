@@ -235,4 +235,4 @@ Pi Durable persists policies in its native conversation agent documents. Existin
 
 All discovered modules are imported at startup, even when omitted from defaults. Selection controls tools, prompt sections, and hooks for each conversation. It does not isolate module side effects or remove globally registered native tasks.
 
-Stopped metadata reads pause execution but require a writable SQLite connection for Pi Durable 1.5.2 initialization bookkeeping. No tasks resume during those reads.
+Stopped metadata reads pause execution but require a writable SQLite connection for Pi Durable 1.6.0 initialization bookkeeping. No tasks resume during those reads.

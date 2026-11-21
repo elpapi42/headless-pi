@@ -180,7 +180,7 @@ export class Runtime {
         throw error;
       }
     }
-    // Durable 1.5.2's storage initializer writes migration bookkeeping even at the current schema.
+    // Durable 1.6.0's storage initializer writes migration bookkeeping even at the current schema.
     // Its supported read-only view is Harness.readOnly over a normally opened SQLite connection.
     let storage: Storage;
     try {

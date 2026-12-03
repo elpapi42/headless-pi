@@ -281,8 +281,12 @@ export class ActivityCapture {
             },
             ctx,
           );
-          if (!result.stored)
-            return { stored: receipts.length, refused: result.refused };
+          if (result.kind === "refused")
+            return {
+              kind: "refused",
+              stored: receipts.length,
+              refused: result.refused,
+            };
           const entries = writes
             .filter((w) => w.type === "entry")
             .map((w) => w.value);
@@ -305,7 +309,7 @@ export class ActivityCapture {
           ].sort((a, b) => a.recordId - b.recordId || a.offset - b.offset);
           this.publish(ordered.map((item) => item.value as ActivityData));
         }
-        return { stored: receipts.length };
+        return { kind: "stored", stored: receipts.length };
       } finally {
         receipts.forEach((seq, index) => receive(index, seq));
       }

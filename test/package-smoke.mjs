@@ -116,7 +116,7 @@ try {
   const info=await startDaemon({stateDir:${JSON.stringify(join(directory, "state"))},timeoutMs:5000});
   assert.equal(info.stateDir,${JSON.stringify(join(directory, "state"))});
   const harness=await client.harnesses.start(${JSON.stringify(project)},{name:"packed"});
-  const conversation=await client.conversations.create(harness.id,{model:"openai/gpt-4.1-nano",extensions:{add:["optional"]}});
+  const conversation=await client.conversations.create(harness.id,{model:"openai/gpt-5.4-nano",extensions:{add:["optional"]}});
   assert.equal((await client.conversations.configure("packed",conversation.id,{extensions:{remove:["optional"]}})).id,conversation.id);
   await client.conversations.configure("packed",conversation.id,{extensions:null});
   const watch=await client.watch(harness.id); await watch.close();

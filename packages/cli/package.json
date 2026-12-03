@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "type": "module",
   "description": "Human-first CLI for Headless Pi with optional JSON output",
-  "license": "UNLICENSED",
+  "license": "MIT",
   "engines": {
     "node": ">=22.19.0"
   },

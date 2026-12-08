@@ -1,29 +1,6 @@
 import { readdir, readFile, realpath, stat } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
-import { extensionNames, HpiError, record } from "../protocol.js";
-
-export async function defaultExtensions(
-  cwd: string,
-): Promise<string[] | undefined> {
-  const file = join(cwd, ".hpi", "config.json");
-  let source: string;
-  try {
-    source = await readFile(file, "utf8");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
-    throw new HpiError("invalid_config", `Cannot read ${file}: ${String(error)}`);
-  }
-  try {
-    const config = record(JSON.parse(source));
-    for (const key of Object.keys(config))
-      if (key !== "defaultExtensions") throw new Error(`Unsupported setting ${key}`);
-    return config.defaultExtensions === undefined
-      ? undefined
-      : extensionNames(config.defaultExtensions, "defaultExtensions");
-  } catch (error) {
-    throw new HpiError("invalid_config", `Invalid ${file}: ${String(error)}`);
-  }
-}
+import { HpiError } from "../protocol.js";
 
 function isExtensionFile(file: string): boolean {
   return /\.(?:m?js|m?ts)$/.test(file) && !/\.d\.(?:m?ts)$/.test(file);

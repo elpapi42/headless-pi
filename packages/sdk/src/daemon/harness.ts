@@ -32,7 +32,8 @@ import { extensionSelection, idField, HpiError, textField } from "../protocol.js
 import { Activities } from "./activities.js";
 import { ActivityCapture } from "./activity-capture.js";
 import { ActivityStore } from "./activity-store.js";
-import { defaultExtensions, discoverExtensions } from "./extensions.js";
+import { Config } from "./config.js";
+import { discoverExtensions } from "./extensions.js";
 
 const creationRequest = (kind: string) => defineDocFamily<{ fingerprint: string; conversationId: number }, null>({
   kind, scope: "session", version: 1, family: true,
@@ -137,6 +138,7 @@ export class Runtime {
         },
       });
       try {
+        const config = await Config.read(spec.cwd);
         const directory = join(spec.cwd, ".hpi", "extensions");
         for (const file of await discoverExtensions(directory)) {
           try {
@@ -164,14 +166,14 @@ export class Runtime {
             );
           }
         }
-        const defaults = await defaultExtensions(spec.cwd);
+        const defaults = config.names("defaultExtensions");
         if (defaults !== undefined) {
           try {
             settings = { extensions: installedExtensions(registry, defaults) };
           } catch (error) {
             throw new HpiError(
               "invalid_config",
-              `Invalid ${join(spec.cwd, ".hpi", "config.json")}: ${String(error)}`,
+              `Invalid ${config.file}: defaultExtensions: ${String(error)}`,
             );
           }
         }

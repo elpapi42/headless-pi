@@ -200,7 +200,7 @@ Set harness defaults in `<cwd>/.hpi/config.json`, using registered extension nam
 }
 ```
 
-A missing file or omitted setting enables all installed extensions. An empty array enables none by default. The list controls extension order, including prompt section order. The file accepts only `defaultExtensions`. Invalid configuration and unknown default names fail startup with the config path. Restart the daemon after editing the file. Stopped metadata and history reads ignore this file and do not load extensions.
+A missing file or omitted setting enables all installed extensions. An empty array enables none by default. The list controls extension order, including prompt section order. Headless Pi reads only the keys it knows and ignores all others, so the file can also hold settings of your own. A known key with the wrong type or value, an unknown default name, invalid JSON, or a top level that is not an object fails startup with the file path and the key. Restart the daemon after editing the file. Stopped metadata and history reads ignore this file and do not load extensions.
 
 Conversations inherit defaults with optional additions and removals. Additions append, duplicates disappear, and removal wins when a name appears in both lists. Exact conversation extension arrays are rejected. Unknown names return `unknown_extension` before creating or changing a conversation.
 

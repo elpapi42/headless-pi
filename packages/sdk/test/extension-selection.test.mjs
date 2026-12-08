@@ -7,6 +7,7 @@ import { createModels, fauxProvider, fauxAssistantMessage } from "@earendil-work
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { AgentDoc } from "@earendil-works/pi-durable";
 import { Runtime } from "../dist/daemon/harness.js";
+import { Config } from "../dist/daemon/config.js";
 
 async function fixture(t) {
   const cwd = await mkdtemp(join(tmpdir(), "hpi-selection-"));
@@ -103,7 +104,7 @@ test("invalid config fails startup with its path, without affecting stopped meta
   const runtime = await Runtime.open(f.file, f.spec, f.models);
   await runtime.create(f.spec, {model: "faux/faux-1"});
   await runtime.close();
-  for (const value of ["{", "null", "[]", '{"extensions":[]}', '{"defaultExtensions":null}', '{"defaultExtensions":"alpha"}',
+  for (const value of ["{", "null", "[]", '{"defaultExtensions":null}', '{"defaultExtensions":"alpha"}',
     '{"defaultExtensions":[""]}', '{"defaultExtensions":[42]}', '{"defaultExtensions":["missing"]}']) {
     await f.config(value);
     await assert.rejects(Runtime.open(f.file, f.spec, f.models), (error) => {
@@ -123,4 +124,53 @@ test("invalid config fails startup with its path, without affecting stopped meta
   const reopened = await Runtime.open(f.file, f.spec, f.models);
   try { assert.deepEqual(await selected(reopened, (await reopened.list()).items[0].id), ["alpha", "beta", "optional"]); }
   finally { await reopened.close(); }
+});
+
+test("config keys nothing reads are ignored, including plain values and unknown sections", async (t) => {
+  const f = await fixture(t);
+  await f.config(JSON.stringify({
+    defaultExtensions: ["alpha", "alpha"], extensions: [], theme: "dark", retries: 3, flag: null,
+    someone: { anything: 1 },
+  }));
+  const runtime = await Runtime.open(f.file, f.spec, f.models);
+  try {
+    const conversation = await runtime.create(f.spec, {model: "faux/faux-1"});
+    assert.deepEqual(await selected(runtime, conversation.id), ["alpha"]);
+  } finally {
+    await runtime.close();
+  }
+});
+
+test("Config validates only what is read and names the file and key path", async (t) => {
+  const cwd = await mkdtemp(join(tmpdir(), "hpi-config-"));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const missing = await Config.read(cwd);
+  assert.equal(missing.names("defaultExtensions"), undefined);
+  assert.equal(missing.section("tool").integer("limit"), undefined);
+  await mkdir(join(cwd, ".hpi"));
+  const file = join(cwd, ".hpi", "config.json");
+  await writeFile(file, JSON.stringify({
+    tool: { limit: 4, on: true, label: "x", extra: [1], deep: { level: -1 } },
+    scalar: 5, other: "text",
+  }));
+  const config = await Config.read(cwd);
+  const tool = config.section("tool");
+  assert.equal(tool.integer("limit", 1, 8), 4);
+  assert.equal(tool.boolean("on"), true);
+  assert.equal(tool.string("label"), "x");
+  assert.equal(tool.boolean("absent"), undefined);
+  assert.equal(config.section("absent").string("anything"), undefined);
+  const rejects = (read, path) => assert.throws(read, (error) => {
+    assert.equal(error.code, "invalid_config");
+    assert.ok(error.message.includes(file), error.message);
+    assert.ok(error.message.includes(`${path} must be`), error.message);
+    return true;
+  });
+  rejects(() => config.section("scalar"), "scalar");
+  rejects(() => config.section("other"), "other");
+  rejects(() => tool.integer("limit", 5), "tool.limit");
+  rejects(() => tool.string("on"), "tool.on");
+  rejects(() => tool.boolean("label"), "tool.label");
+  rejects(() => tool.names("extra"), "tool.extra");
+  rejects(() => tool.section("deep").integer("level"), "tool.deep.level");
 });

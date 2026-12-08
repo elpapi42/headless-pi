@@ -215,3 +215,18 @@ test("reconnect replaces a server's connection", async (t) => {
   assert.equal((await host.reconnect("remote")).status, "connected");
   assert.equal(http.sessions, 2);
 });
+
+test("the probe sends again a request that got no answer, and says why when the second fails too", async (t) => {
+  const { probe } = await import("../dist/daemon/builtins/mcp/manage.js");
+  const server = await mcpServer({ oauth: true });
+  t.after(() => server.close());
+  const entry = { kind: "http", name: "remote", url: server.url, rawUrl: server.url, headers: {}, enabled: true };
+  const signal = new AbortController().signal;
+  const dropped = () => new TypeError("fetch failed", { cause: Object.assign(new Error("other side closed"), { code: "UND_ERR_SOCKET" }) });
+  let attempts = 0;
+  const once = (input, init) => (init?.method === "POST" && ++attempts === 1 ? Promise.reject(dropped()) : fetch(input, init));
+  assert.equal((await probe(entry, signal, once)).kind, "oauth");
+  assert.equal(attempts, 2);
+  const never = () => Promise.reject(dropped());
+  assert.deepEqual(await probe(entry, signal, never), { kind: "failed", error: "Server remote did not answer: fetch failed (UND_ERR_SOCKET)" });
+});

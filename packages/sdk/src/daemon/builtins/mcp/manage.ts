@@ -95,27 +95,33 @@ export async function probe(server: HttpServer, signal: AbortSignal, fetchImpl: 
   let status: number;
   let challenge: OAuthChallenge = {};
   let body = "";
-  try {
-    const response = await fetchImpl(server.url, {
-      method: "POST",
-      headers: { ...server.headers, "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
-      body: JSON.stringify({
-        jsonrpc: "2.0", id: 1, method: "initialize",
-        params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "headless-pi", version: "1" } },
-      }),
-      signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
-    });
-    status = response.status;
-    challenge = parseWwwAuthenticate(response.headers.get("www-authenticate"));
-    body = (await response.text()).slice(0, 65536);
-    const session = response.headers.get("mcp-session-id");
-    if (session)
-      void fetchImpl(server.url, { method: "DELETE", headers: { ...server.headers, "mcp-session-id": session }, signal: AbortSignal.timeout(5000) })
-        .then((r) => r.body?.cancel())
-        .catch(() => {});
-  } catch (error) {
-    if (signal.aborted) throw error;
-    return { kind: "failed", error: `Server ${server.name} did not answer: ${error instanceof Error ? error.message : String(error)}` };
+  // Up to two attempts: a request that got no answer at all, such as one sent on a pooled connection the server had
+  // already closed, is safe to send again, since no session exists yet.
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const response = await fetchImpl(server.url, {
+        method: "POST",
+        headers: { ...server.headers, "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+        body: JSON.stringify({
+          jsonrpc: "2.0", id: 1, method: "initialize",
+          params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "headless-pi", version: "1" } },
+        }),
+        signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
+      });
+      status = response.status;
+      challenge = parseWwwAuthenticate(response.headers.get("www-authenticate"));
+      body = (await response.text()).slice(0, 65536);
+      const session = response.headers.get("mcp-session-id");
+      if (session)
+        void fetchImpl(server.url, { method: "DELETE", headers: { ...server.headers, "mcp-session-id": session }, signal: AbortSignal.timeout(5000) })
+          .then((r) => r.body?.cancel())
+          .catch(() => {});
+      break;
+    } catch (error) {
+      if (signal.aborted) throw error;
+      if (attempt < 2 && error instanceof TypeError) continue;
+      return { kind: "failed", error: `Server ${server.name} did not answer: ${networkError(error)}` };
+    }
   }
   const rpcError = /"error"\s*:/.test(body) && !/"result"\s*:/.test(body) && AUTH_WORDS.test(body);
   const refused = status === 401 || status === 403 || (status >= 200 && status < 300 && rpcError);
@@ -129,6 +135,14 @@ export async function probe(server: HttpServer, signal: AbortSignal, fetchImpl: 
   }
   if (!refused) return { kind: "open", signIn: oauth };
   return oauth ? { kind: "oauth", challenge } : { kind: "key" };
+}
+
+/** `fetch failed` and the cause that says why, such as `ECONNREFUSED` or `ENOTFOUND`. */
+function networkError(error: unknown): string {
+  if (!(error instanceof Error)) return String(error);
+  const cause = error.cause as { code?: unknown; message?: unknown } | undefined;
+  const detail = typeof cause?.code === "string" ? cause.code : typeof cause?.message === "string" ? cause.message : undefined;
+  return detail ? `${error.message} (${detail})` : error.message;
 }
 
 /** Asks for the key a server wants, as a header, and saves it in the entry. */

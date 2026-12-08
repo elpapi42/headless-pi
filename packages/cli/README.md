@@ -30,8 +30,9 @@ Use `hpi watch -h worker -c 42 --tree` to include conversation 42 and all recurs
 ## Commands and help
 
 ```text
-hpi daemon start [--state-dir <path>] [--listen <host:port>]
+hpi daemon start [--state-dir <path>] [--listen <host:port>] [--require-token] [--insecure] [--allow-origin <origin>]... [--allow-host <host>]...
 hpi daemon status
+hpi daemon token [--rotate]
 hpi daemon stop
 hpi daemon restart
 hpi harness start [path|id|name] [--name <name>]
@@ -72,9 +73,17 @@ For `send`, `compact`, `abort`, and `conversation configure`, an omitted convers
 
 Missing and ambiguous context returns actionable errors. JSON errors use `harness_context_missing`, `harness_ambiguous`, `conversation_context_missing`, or `conversation_ambiguous`, with candidates and an explicit command example in `details`. Conversation ambiguity reports up to two IDs and `more: true` when another page exists. Human receipts identify the resolved targets. Harness listing, daemon commands, and authentication remain global.
 
-The two creation forms are one command, and so are the two forms of `mcp add`, for 22 operations. Every command accepts `--json`. Get command-specific arguments, options, and examples with `hpi harness start --help` or `hpi help harness start`. `hpi --version` shows the installed version. Help and version also support `--json`.
+The two creation forms are one command, and so are the two forms of `mcp add`, for 23 operations. Every command accepts `--json`. Get command-specific arguments, options, and examples with `hpi harness start --help` or `hpi help harness start`. `hpi --version` shows the installed version. Help and version also support `--json`.
 
-`daemon start` writes or updates the managed systemd user unit, enables startup and lingering, starts the service, and checks HTTP readiness. Only this command accepts `--state-dir` and `--listen` (default `127.0.0.1:24744`, saved in the unit like the state directory). `daemon status` shows the daemon's address, process, state directory and harnesses that failed to recover. Every command takes the global `--url <url>` (or `HPI_URL`) to reach a daemon on another machine; without it, the CLI uses the address this machine's daemon wrote in `$XDG_RUNTIME_DIR/hpi/daemon.json`. The default is `~/.hpi`, and the unit saves the location. A different location conflicts with a running daemon.
+`daemon start` writes or updates the managed systemd user unit, enables startup and lingering, starts the service, and checks HTTP readiness. Only this command accepts `--state-dir` and `--listen` (default `127.0.0.1:24744`, saved in the unit like the state directory). `daemon status` shows the daemon's address, process, state directory and harnesses that failed to recover. Every command takes the global `--url <url>` (or `HPI_URL`) to reach a daemon on another machine; without it, the CLI uses the address this machine's daemon wrote in `$XDG_RUNTIME_DIR/hpi/daemon.json`. For a daemon that requires a token, add `--token <token>` (or `HPI_TOKEN`); this machine's daemon needs neither.
+
+`daemon start` also saves who may call the daemon, and keeps each setting it is not given:
+
+- `--require-token` makes every request carry the daemon's token, and `--no-require-token` turns that off. `daemon token` shows the token, and `daemon token --rotate` saves a new one and restarts the daemon. On the daemon's machine the CLI finds the token by itself.
+- `--listen` with an address beyond this machine needs `--require-token`. `--insecure` allows it without (`--no-insecure` takes that back); otherwise the command fails with `insecure_listen` and changes nothing.
+- `--allow-origin <origin>` lets the pages of a web origin call the API, and `--allow-host <host>` accepts the name a proxy or tunnel forwards. Both repeat, and each use replaces the saved list. `--no-allow-origin` and `--no-allow-host` empty it.
+
+Requests from web pages of other origins are always refused. See [Security](../../HTTP.md#security). The default is `~/.hpi`, and the unit saves the location. A different location conflicts with a running daemon.
 
 `daemon stop` uninstalls the service: disable persistent and runtime startup, stop the daemon, delete its managed unit, reload systemd, and verify removal. Already uninstalled succeeds. JSON output is `{"stopped":true}`. State, conversations, credentials, project files, installed packages, and harness desired states are preserved. User lingering stays enabled for other services. Headless Pi will not start at reboot without its service. To reuse a custom state directory after reinstalling, pass `--state-dir` to `daemon start` again.
 

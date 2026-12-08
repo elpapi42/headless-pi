@@ -99,6 +99,12 @@ export type DaemonInfo = {
   instanceId: string;
   /** The address the daemon listens on, as clients on its machine reach it. */
   url?: string;
+  /** Whether every request must carry the daemon's token. */
+  requireToken?: boolean;
+  /** Browser origins allowed to call the API. */
+  allowOrigins?: string[];
+  /** `Host` values accepted besides the daemon machine's own names. */
+  allowHosts?: string[];
   recovering: boolean;
   errors: {
     id: string;

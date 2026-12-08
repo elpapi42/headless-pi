@@ -45,19 +45,37 @@ try {
 }
 ```
 
-`connect()` never starts the daemon. Imports and package installation have no service side effects. `startDaemon({ stateDir?, listen?, timeoutMs? })` saves service configuration (state directory and `host:port` listen address) and checks readiness. `connect({ url?, timeoutMs? })` reaches the daemon at `url`, then `HPI_URL`, then the address the local daemon wrote in `$XDG_RUNTIME_DIR/hpi/daemon.json`; with none, it fails with `daemon_unavailable`. `timeoutMs` changes the ordinary request timeout, which defaults to 30 seconds. Wait operations have no completion timeout and still detect connection loss: the client checks the daemon every 2 seconds and closes itself, failing pending calls, when the daemon is gone or is another instance. `client.health()` returns the daemon's process, address, state directory and recovery errors.
+`connect()` never starts the daemon. Imports and package installation have no service side effects. `startDaemon({ stateDir?, listen?, requireToken?, insecure?, allowOrigins?, allowHosts?, timeoutMs? })` saves service configuration (state directory, `host:port` listen address, and who may call the daemon) and checks readiness. `connect({ url?, token?, timeoutMs? })` reaches the daemon at `url`, then `HPI_URL`, then the address the local daemon wrote in `$XDG_RUNTIME_DIR/hpi/daemon.json`; with none, it fails with `daemon_unavailable`. A daemon that requires a token gets `token`, then `HPI_TOKEN`; a wrong or missing one fails with `unauthorized`. The local daemon needs neither: it writes its token next to its address, and the client sends that token only to it. `timeoutMs` changes the ordinary request timeout, which defaults to 30 seconds. Wait operations have no completion timeout and still detect connection loss: the client checks the daemon every 2 seconds and closes itself, failing pending calls, when the daemon is gone or is another instance. `client.health()` returns the daemon's process, address, state directory and recovery errors.
 
 ## Daemon service
 
 Daemon service functions are standalone exports and work without `connect()`:
 
 ```ts
-import { startDaemon, stopDaemon, restartDaemon } from "@elpapi42/headless-pi-sdk";
+import { startDaemon, stopDaemon, restartDaemon, daemonToken } from "@elpapi42/headless-pi-sdk";
 
 await startDaemon({ stateDir: "/path/to/state" });
 const info = await restartDaemon({ timeoutMs: 60_000 });
 await stopDaemon(); // { stopped: true }, service uninstalled.
 ```
+
+Who may call the daemon is part of the saved configuration. A setting that `startDaemon` is not given keeps its saved value:
+
+| Option | Meaning |
+| --- | --- |
+| `requireToken` | Every request must carry the daemon's token. `false` turns it off. |
+| `insecure` | Allows a listen address beyond this machine without the token. Without it, such an address fails with `insecure_listen`. |
+| `allowOrigins` | Browser origins (`scheme://host[:port]`) whose pages may call the API. Replaces the saved list. Requests from any other web page are always refused. |
+| `allowHosts` | `Host` names that a proxy or tunnel forwards. Replaces the saved list. A daemon on loopback otherwise answers only to loopback names. |
+
+```ts
+await startDaemon({ listen: "0.0.0.0:24744", requireToken: true });
+const { token } = await daemonToken();              // the token this machine's daemon requires
+await daemonToken({ rotate: true });                // a new token; the daemon restarts and the old one stops working
+const remote = await connect({ url: "http://server:24744", token });
+```
+
+`daemonToken()` fails with `token_not_required` when the daemon requires none. `client.health()` reports `requireToken`, `allowOrigins` and `allowHosts`. The HTTP side is described in [Security](../../HTTP.md#security).
 
 `stopDaemon({ timeoutMs? })` disables persistent and runtime boot startup, stops the service, removes its managed unit, reloads systemd, and verifies removal. It succeeds when already uninstalled and reports partial failures so callers can retry. Data, credentials, project files, npm packages, and harness desired states remain intact. User lingering remains enabled for other services.
 

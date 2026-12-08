@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto";
 import { Agent as HttpAgent, request as httpRequest } from "node:http";
 import type { ClientRequest, IncomingMessage } from "node:http";
 import { Agent as HttpsAgent, request as httpsRequest } from "node:https";
-import { localDaemonUrl } from "./paths.js";
+import { localDaemon } from "./paths.js";
+import { validToken } from "./security.js";
 import { HpiError, INSTANCE_HEADER, QUERY_ARGUMENTS, ROUTES } from "./protocol.js";
 import type { Command } from "./protocol.js";
 import type {
@@ -188,6 +189,7 @@ type InFlight = {
 export class Connection implements Client {
   private base = "";
   private agent?: HttpAgent;
+  private token?: string;
   private instance?: string;
   private closed = false;
   private heartbeat?: NodeJS.Timeout;
@@ -198,15 +200,22 @@ export class Connection implements Client {
   /**
    * `url` is the daemon's address; without it, `HPI_URL`, then the address the local daemon wrote in the runtime
    * directory. `local` uses only the local daemon's address.
+   *
+   * `token` is the daemon's token when it requires one. Without it, the local daemon's own token (written next to
+   * its address) goes to the local daemon, and `HPI_TOKEN` to a daemon that `url` or `HPI_URL` names: the local
+   * token is never sent anywhere else.
    */
   constructor(
     private readonly timeoutMs = 30000,
-    private readonly options: { url?: string; local?: boolean } = {},
+    private readonly options: { url?: string; token?: string; local?: boolean } = {},
   ) {}
   async open(): Promise<DaemonInfo> {
-    const url = this.options.local
-      ? await localDaemonUrl()
-      : (this.options.url ?? (process.env.HPI_URL || (await localDaemonUrl())));
+    const named = this.options.local ? undefined : (this.options.url ?? (process.env.HPI_URL || undefined));
+    const local = named === undefined ? await localDaemon() : undefined;
+    const url = named ?? local!.url;
+    this.token = this.options.token ?? (local ? local.token : process.env.HPI_TOKEN || undefined);
+    if (this.token !== undefined && !validToken(this.token))
+      throw new HpiError("invalid_token", "The daemon token is not a usable token");
     let parsed: URL;
     try {
       parsed = new URL(url);
@@ -290,6 +299,7 @@ export class Connection implements Client {
         agent: this.agent,
         headers: {
           accept: options.accept ?? "application/json",
+          ...(this.token === undefined ? {} : { authorization: `Bearer ${this.token}` }),
           ...(this.instance ? { [INSTANCE_HEADER]: this.instance } : {}),
           ...(body === undefined
             ? {}
@@ -537,15 +547,20 @@ export class Connection implements Client {
 }
 /**
  * Connects to a daemon: `url`, then `HPI_URL`, then the address the local daemon wrote in this user's runtime
- * directory.
+ * directory. A daemon that requires a token gets `token`, then `HPI_TOKEN`; the local daemon needs neither, because
+ * it writes its token next to its address.
  */
 export async function connect(
   options: {
     url?: string;
+    token?: string;
     timeoutMs?: number;
   } = {},
 ): Promise<Client> {
-  const client = new Connection(options.timeoutMs, options.url === undefined ? {} : { url: options.url });
+  const client = new Connection(options.timeoutMs, {
+    ...(options.url === undefined ? {} : { url: options.url }),
+    ...(options.token === undefined ? {} : { token: options.token }),
+  });
   try {
     await client.open();
     return client;

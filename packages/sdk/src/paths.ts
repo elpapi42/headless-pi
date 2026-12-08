@@ -52,10 +52,10 @@ export async function prepareRuntimeDirectory(): Promise<string> {
   return privateDirectory(runtimeDirectory());
 }
 /**
- * The address of this user's local daemon, from the file it writes in the private runtime directory. Throws
- * `daemon_unavailable` when no daemon wrote one.
+ * This user's local daemon, from the file it writes in the private runtime directory: its address, and its token
+ * when it requires one. Throws `daemon_unavailable` when no daemon wrote one.
  */
-export async function localDaemonUrl(): Promise<string> {
+export async function localDaemon(): Promise<{ url: string; token?: string }> {
   const directory = runtimeDirectory();
   try {
     for (const path of [dirname(directory), directory]) {
@@ -74,9 +74,9 @@ export async function localDaemonUrl(): Promise<string> {
     const file = await lstat(discoveryFile());
     if (!file.isFile() || file.uid !== process.getuid?.() || (file.mode & 0o077) !== 0)
       throw new HpiError("unsafe_endpoint", "The daemon's address file must be private and owned by the current user");
-    const url = (JSON.parse(await readFile(discoveryFile(), "utf8")) as { url?: unknown }).url;
+    const { url, token } = JSON.parse(await readFile(discoveryFile(), "utf8")) as { url?: unknown; token?: unknown };
     if (typeof url !== "string" || !/^https?:\/\//.test(url)) throw new Error("invalid");
-    return url;
+    return { url, ...(typeof token === "string" && token ? { token } : {}) };
   } catch (error) {
     if (error instanceof HpiError) throw error;
     throw new HpiError(

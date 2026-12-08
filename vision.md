@@ -30,7 +30,10 @@ Clients reach the daemon over HTTP (since 2026-12-08; ZeroMQ IPC before). The AP
 - The SDK is an HTTP client, and the CLI is an SDK client. Any other program may call the API directly.
 - The daemon calls its hosted Pi Durable harnesses directly in the same process. No daemon-to-harness transport is required.
 - Multiple clients can interact with and observe the same harness concurrently.
-- No authentication yet: the default listen address is loopback (127.0.0.1:24744). Security is the next step.
+- Local use needs no credentials: the default listen address is loopback (127.0.0.1:24744).
+- Requests from web pages are always refused: a daemon on loopback answers only to loopback Host names (plus "--allow-host" values), and a request with an Origin header is refused unless the origin is in "--allow-origin".
+- A bearer token is opt-in ("hpi daemon start --require-token"): one token, kept in the state directory, shown by "hpi daemon token" and replaced by "hpi daemon token --rotate". The daemon writes it next to its address for clients on its machine; clients elsewhere use HPI_TOKEN, "--token" or "connect({ token })".
+- An address beyond loopback requires the token, unless "--insecure" is given. The daemon serves plain HTTP; encryption is left to an SSH tunnel, a private network, or a proxy.
 
 Ordinary commands are one request and one JSON answer. A command with "wait: true" holds its request open until native completion or settlement, without blocking unrelated commands or clients; closing the connection stops the wait, not the work.
 
@@ -202,7 +205,9 @@ Missing or ambiguous context returns an actionable error with candidate IDs/name
 
 Daemon
 
-hpi daemon start [--state-dir <path>]
+hpi daemon start [--state-dir <path>] [--listen <host:port>] [--require-token] [--insecure] [--allow-origin <origin>]... [--allow-host <host>]...
+hpi daemon status
+hpi daemon token [--rotate]
 hpi daemon stop
 hpi daemon restart
 
@@ -440,7 +445,7 @@ Identifier shapes:
 - Multiple SDK clients can safely request the same registry and harness through the daemon simultaneously.
 - Harnesses share the daemon's process and failure boundary. Separate harness processes are out of scope for MVP.
 
-The daemon targets one Unix-like host. That host can be a local machine or a single cloud VM; clients can run on the same host or reach its HTTP API from elsewhere (without authentication yet). Multi-host orchestration is out of scope. Linux with a systemd user service is the initial service-integration target; boot before login requires user lingering. Additional OS service integrations are separate support milestones.
+The daemon targets one Unix-like host. That host can be a local machine or a single cloud VM; clients can run on the same host or reach its HTTP API from elsewhere (with the daemon's token, over an encrypted path). Multi-host orchestration is out of scope. Linux with a systemd user service is the initial service-integration target; boot before login requires user lingering. Additional OS service integrations are separate support milestones.
 
 8. External Applications
 
@@ -460,7 +465,7 @@ Gateways communicate exclusively through the SDK. They do not embed Pi Durable o
 
 9. Out of Scope
 
-- WebSocket APIs, and authentication of the HTTP API (the next step).
+- WebSocket APIs. Named tokens per client and built-in TLS.
 - Built-in third-party gateways.
 - Production web or graphical interfaces. Clients of the SDK, such as a local playground, live outside this repository.
 - Built-in agent configuration beyond harness extension defaults and conversation add/remove selection.

@@ -223,6 +223,9 @@ export function authEvent(event: AuthEvent): string {
 export function failure(detail: ErrorInfo): string {
   const hints: Record<string, string> = {
     daemon_unavailable: "Start the daemon with: hpi daemon start. For a daemon on another machine, set HPI_URL or pass --url.",
+    unauthorized:
+      "Set HPI_TOKEN or pass --token. On the daemon's machine, hpi daemon token shows it.",
+    insecure_listen: "Add --require-token, or --insecure to allow it.",
     connection_lost:
       "Reconnect to the daemon. Accepted work can still be running.",
     daemon_restarted:

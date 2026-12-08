@@ -73,6 +73,8 @@ export function queryValue(name: string, value: string): unknown {
 /** The HTTP status of an error. The error's code is what counts; the status follows it. */
 export function statusFor(code: string): number {
   if (code === "invalid_request" || code === "invalid_cursor" || code.startsWith("invalid_")) return 400;
+  if (code === "unauthorized") return 401;
+  if (code === "forbidden_host" || code === "forbidden_origin") return 403;
   if (code.endsWith("_not_found")) return 404;
   if (code === "method_not_allowed") return 405;
   if (code === "request_too_large") return 413;

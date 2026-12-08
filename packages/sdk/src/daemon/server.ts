@@ -23,6 +23,8 @@ import {
 } from "../protocol.js";
 import type { Command, Route } from "../protocol.js";
 import { atomicWrite, discoveryFile, listenUrl, parseListen, prepareRuntimeDirectory } from "../paths.js";
+import { checkListen, hostAllowed, normalizeSecurity, readToken, tokenMatches, writeToken } from "../security.js";
+import type { Security } from "../security.js";
 import type {
   ConversationConfiguration,
   ConversationOptions,
@@ -79,6 +81,12 @@ type Call = {
   event(name: string, data: unknown): void;
 };
 const KEEPALIVE_MS = 15000;
+/** What a browser may send from an allowed origin. */
+const CORS_PREFLIGHT = {
+  "access-control-allow-methods": "GET, POST",
+  "access-control-allow-headers": `authorization, content-type, last-event-id, ${INSTANCE_HEADER}`,
+  "access-control-max-age": "600",
+};
 const ROUTE_BY_PATH = new Map<string, [Command, Route]>(
   (Object.entries(ROUTES) as [Command, Route][]).map(([command, route]) => [route.path, [command, route]]),
 );
@@ -157,6 +165,8 @@ export class Server {
   readonly reconciler: Reconciler;
   /** The address clients use, once the daemon listens. */
   url = "";
+  /** The host the daemon listens on, which decides the `Host` values it answers to. */
+  private listenHost = "";
   private readonly http: HttpServer;
   private closed = false;
   private readonly watches = new Set<Watch>();
@@ -173,6 +183,9 @@ export class Server {
     private readonly models: MutableModels,
     private readonly credentials: Credentials,
     private readonly deviceId: string,
+    private readonly security: Security,
+    /** The token every request must carry, when one is required. */
+    private readonly token: string | undefined,
   ) {
     this.reconciler = new Reconciler(
       store,
@@ -186,18 +199,27 @@ export class Server {
   /**
    * Opens the daemon: its state, then an HTTP server on `listen` (`host:port`; default `HPI_LISTEN`, then
    * 127.0.0.1:24744). The address is written to the runtime directory for clients on this machine.
+   *
+   * Requests from web pages are refused unless their origin is in `allowOrigins`, and a daemon on a loopback address
+   * answers only to loopback `Host` names and `allowHosts`. `requireToken` makes every request carry the token saved
+   * in the state directory (created when missing); an address beyond this machine needs it, or `insecure`.
    */
   static async open(
     stateDir: string,
     options: {
       models?: MutableModels;
       listen?: string;
-    } = {},
+    } & Partial<Security> = {},
   ): Promise<Server> {
-    await prepareRuntimeDirectory();
     const listen = parseListen(options.listen ?? (process.env.HPI_LISTEN || DEFAULT_LISTEN));
+    const security = normalizeSecurity(options);
+    checkListen(listen.host, security);
+    await prepareRuntimeDirectory();
     const store = await Store.open(stateDir);
     try {
+      const token = security.requireToken
+        ? ((await readToken(store.stateDir)) ?? (await writeToken(store.stateDir)))
+        : undefined;
       const credentials = await Credentials.open(join(store.stateDir, "auth"));
       const models =
         options.models ??
@@ -210,6 +232,8 @@ export class Server {
         models,
         credentials,
         await credentials.deviceId(),
+        security,
+        token,
       );
       try {
         await server.listen(listen.host, listen.port);
@@ -229,6 +253,8 @@ export class Server {
     return this.watches.size;
   }
   private async listen(host: string, port: number): Promise<void> {
+    // Known before the first request can arrive: the Host check depends on it.
+    this.listenHost = host;
     await new Promise<void>((done, fail) => {
       const failed = (error: NodeJS.ErrnoException) =>
         fail(
@@ -249,15 +275,55 @@ export class Server {
     const previous = await readFile(discoveryFile(), "utf8").then((text) => JSON.parse(text) as { pid?: unknown }, () => undefined);
     if (typeof previous?.pid === "number" && previous.pid !== process.pid && alive(previous.pid))
       throw new HpiError("daemon_running", `Daemon ${previous.pid} already serves this runtime directory`);
-    await atomicWrite(discoveryFile(), JSON.stringify({ url: this.url, pid: process.pid, instanceId: this.instanceId }) + "\n");
+    // The file is private to this user, so clients on this machine need no setup for the token.
+    await atomicWrite(
+      discoveryFile(),
+      JSON.stringify({
+        url: this.url,
+        pid: process.pid,
+        instanceId: this.instanceId,
+        ...(this.token === undefined ? {} : { token: this.token }),
+      }) + "\n",
+    );
   }
   private async serve(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    res.setHeader(INSTANCE_HEADER, this.instanceId);
     const abort = new AbortController();
     res.once("close", () => abort.abort());
     let stream: EventStream | undefined;
     try {
       if (this.closed) throw new HpiError("daemon_unavailable", "The daemon is shutting down");
+      // A web page can make the browser call this machine. Its domain may even resolve here (DNS rebinding), which
+      // the Host shows; and a browser names the page's origin on every request that could change something.
+      if (!hostAllowed(req.headers.host, this.listenHost, this.security))
+        throw new HpiError(
+          "forbidden_host",
+          "The daemon does not answer to this Host. Allow it with: hpi daemon start --allow-host <host>",
+        );
+      const origin = req.headers.origin;
+      if (origin !== undefined) {
+        if (!this.security.allowOrigins.includes(origin))
+          throw new HpiError(
+            "forbidden_origin",
+            "The daemon refuses requests from this web origin. Allow it with: hpi daemon start --allow-origin <origin>",
+          );
+        res.setHeader("access-control-allow-origin", origin);
+        res.setHeader("vary", "Origin");
+        res.setHeader("access-control-expose-headers", INSTANCE_HEADER);
+        if (req.method === "OPTIONS") {
+          // A preflight carries no token; the request that follows it does.
+          res.writeHead(204, CORS_PREFLIGHT);
+          res.end();
+          return;
+        }
+      }
+      if (this.token !== undefined) {
+        const presented = /^Bearer +(\S+)$/i.exec(req.headers.authorization ?? "")?.[1];
+        if (presented === undefined || !tokenMatches(presented, this.token)) {
+          res.setHeader("www-authenticate", "Bearer");
+          throw new HpiError("unauthorized", "The daemon requires its token: send Authorization: Bearer <token>");
+        }
+      }
+      res.setHeader(INSTANCE_HEADER, this.instanceId);
       const url = new URL(req.url ?? "/", "http://hpi");
       const entry = ROUTE_BY_PATH.get(url.pathname);
       if (!entry) throw new HpiError("route_not_found", `No route ${url.pathname}. Routes are listed in the README.`);
@@ -628,6 +694,9 @@ export class Server {
           pid: process.pid,
           instanceId: this.instanceId,
           url: this.url,
+          requireToken: this.token !== undefined,
+          allowOrigins: this.security.allowOrigins,
+          allowHosts: this.security.allowHosts,
           recovering: this.reconciler.recovering,
           errors: this.reconciler
             .list()

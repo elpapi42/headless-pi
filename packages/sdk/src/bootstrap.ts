@@ -13,8 +13,11 @@ import {
   runtimeDirectory,
   unitPath,
   parseListen,
+  localDaemon,
 } from "./paths.js";
 import { DEFAULT_LISTEN, HpiError } from "./protocol.js";
+import { checkListen, NO_SECURITY, normalizeSecurity, readToken, writeToken } from "./security.js";
+import type { Security } from "./security.js";
 import type { DaemonInfo } from "./types.js";
 const execute = promisify(execFile);
 const marker = "# Managed by Headless Pi v1\n";
@@ -39,8 +42,39 @@ export function renderUnit(
   node = process.execPath,
   daemon = fileURLToPath(new URL("./daemon/main.js", import.meta.url)),
   listen = DEFAULT_LISTEN,
+  security: Security = NO_SECURITY,
 ): string {
-  return `${marker}# StateDir: ${Buffer.from(stateDir).toString("base64url")}\n# Listen: ${listen}\n[Unit]\nDescription=Headless Pi daemon\n\n[Service]\nType=exec\nExecStart=${unitQuote(node)} ${unitQuote(daemon)} --state-dir ${unitQuote(stateDir)} --listen ${unitQuote(listen)}\nEnvironment=${unitQuote("XDG_RUNTIME_DIR=" + dirname(runtimeDirectory()))}\nRestart=always\nRestartSec=3s\nKillMode=control-group\nUMask=0077\n\n[Install]\nWantedBy=default.target\n`;
+  // The comment lines are the saved settings; the same values are the daemon's arguments.
+  const saved = [
+    ...(security.requireToken ? ["# RequireToken: yes"] : []),
+    ...(security.insecure ? ["# Insecure: yes"] : []),
+    ...security.allowOrigins.map((origin) => `# AllowOrigin: ${origin}`),
+    ...security.allowHosts.map((host) => `# AllowHost: ${host}`),
+  ].map((line) => line + "\n").join("");
+  const flags = [
+    ...(security.requireToken ? ["--require-token"] : []),
+    ...(security.insecure ? ["--insecure"] : []),
+    ...security.allowOrigins.flatMap((origin) => ["--allow-origin", unitQuote(origin)]),
+    ...security.allowHosts.flatMap((host) => ["--allow-host", unitQuote(host)]),
+  ].map((flag) => " " + flag).join("");
+  return `${marker}# StateDir: ${Buffer.from(stateDir).toString("base64url")}\n# Listen: ${listen}\n${saved}[Unit]\nDescription=Headless Pi daemon\n\n[Service]\nType=exec\nExecStart=${unitQuote(node)} ${unitQuote(daemon)} --state-dir ${unitQuote(stateDir)} --listen ${unitQuote(listen)}${flags}\nEnvironment=${unitQuote("XDG_RUNTIME_DIR=" + dirname(runtimeDirectory()))}\nRestart=always\nRestartSec=3s\nKillMode=control-group\nUMask=0077\n\n[Install]\nWantedBy=default.target\n`;
+}
+/** The security settings a unit file saves. */
+function savedSecurity(unit: string): Security {
+  return normalizeSecurity({
+    requireToken: /^# RequireToken: yes$/m.test(unit),
+    insecure: /^# Insecure: yes$/m.test(unit),
+    allowOrigins: [...unit.matchAll(/^# AllowOrigin: (\S+)$/gm)].map((match) => match[1]!),
+    allowHosts: [...unit.matchAll(/^# AllowHost: (\S+)$/gm)].map((match) => match[1]!),
+  });
+}
+/** The state directory a unit file saves. */
+function savedStateDir(unit: string): string {
+  const encoded = unit.match(/^# StateDir: ([A-Za-z0-9_-]+)$/m)?.[1];
+  const stateDir = encoded ? Buffer.from(encoded, "base64url").toString() : "";
+  if (!isAbsolute(stateDir) || stateDir.includes("\0"))
+    throw new HpiError("service_conflict", "Headless Pi service has no valid saved state directory. Run hpi daemon start.");
+  return stateDir;
 }
 async function probe(): Promise<DaemonInfo | undefined> {
   // Daemon control always means this machine's daemon, never one that HPI_URL names.
@@ -86,10 +120,43 @@ export async function startDaemon(
     stateDir?: string;
     /** `host:port` to listen on, saved in the service configuration (first default: 127.0.0.1:24744). */
     listen?: string;
+    /** Whether every request must carry the daemon's token. Saved; an address beyond this machine needs it. */
+    requireToken?: boolean;
+    /** Allows an address beyond this machine without a token. Saved. */
+    insecure?: boolean;
+    /** Browser origins allowed to call the API (`scheme://host[:port]`). Saved; replaces the saved list. */
+    allowOrigins?: string[];
+    /** `Host` values a proxy or tunnel forwards. Saved; replaces the saved list. */
+    allowHosts?: string[];
     timeoutMs?: number;
   } = {},
 ): Promise<DaemonInfo> {
   return bootstrap<DaemonInfo>("start", options);
+}
+/**
+ * The token this machine's daemon requires. `rotate` saves a new one and restarts the daemon, so the old token stops
+ * working. Throws `token_not_required` when the daemon requires none.
+ */
+export async function daemonToken(
+  options: { rotate?: boolean; timeoutMs?: number } = {},
+): Promise<{ token: string; rotated: boolean }> {
+  if (options.rotate)
+    return bootstrap("token", options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs });
+  const none = () =>
+    new HpiError("token_not_required", "The daemon requires no token. Turn it on with: hpi daemon start --require-token");
+  // A running daemon wrote the token it requires next to its address.
+  const running = await localDaemon().catch((error: unknown) => {
+    if (error instanceof HpiError && error.code === "daemon_unavailable") return undefined;
+    throw error;
+  });
+  if (running) {
+    if (running.token === undefined) throw none();
+    return { token: running.token, rotated: false };
+  }
+  const unit = await managedUnit();
+  const token = unit && savedSecurity(unit).requireToken ? await readToken(savedStateDir(unit)) : undefined;
+  if (token === undefined) throw none();
+  return { token, rotated: false };
 }
 export async function stopDaemon(
   options: { timeoutMs?: number } = {},
@@ -101,12 +168,13 @@ export async function restartDaemon(
 ): Promise<DaemonInfo> {
   return bootstrap<DaemonInfo>("restart", options);
 }
+const START_OPTIONS = ["stateDir", "listen", "requireToken", "insecure", "allowOrigins", "allowHosts"];
 async function bootstrap<T>(
-  action: "start" | "stop" | "restart",
-  options: { stateDir?: string; listen?: string; timeoutMs?: number },
+  action: "start" | "stop" | "restart" | "token",
+  options: { timeoutMs?: number } & Record<string, unknown>,
 ): Promise<T> {
   for (const key of Object.keys(options))
-    if (key !== "timeoutMs" && !(action === "start" && (key === "stateDir" || key === "listen")))
+    if (key !== "timeoutMs" && !(action === "start" && START_OPTIONS.includes(key)))
       throw new HpiError(
         "invalid_argument", `Unsupported daemon ${action} option ${key}`,
       );
@@ -274,6 +342,13 @@ async function waitForDaemon(
         return {
           stateDir: info.stateDir, pid: info.pid, instanceId: info.instanceId,
           ...(info.url ? { url: info.url } : {}),
+          ...(info.requireToken === undefined
+            ? {}
+            : {
+                requireToken: info.requireToken,
+                allowOrigins: info.allowOrigins ?? [],
+                allowHosts: info.allowHosts ?? [],
+              }),
           recovering: false, errors: [],
         };
       }
@@ -299,10 +374,7 @@ export async function controlDaemon(
   await command("systemctl", ["--user", "daemon-reload"], "reload systemd user services", remaining());
   await checkServiceOwner(unit, await serviceState(remaining()));
   if (action === "restart") {
-    const encoded = unit!.match(/^# StateDir: ([A-Za-z0-9_-]+)$/m)?.[1];
-    const stateDir = encoded ? Buffer.from(encoded, "base64url").toString() : "";
-    if (!isAbsolute(stateDir) || stateDir.includes("\0"))
-      throw new HpiError("service_conflict", "Headless Pi service has no valid saved state directory. Run hpi daemon start.");
+    const stateDir = savedStateDir(unit!);
     await command("systemctl", ["--user", "restart", "hpi.service"], "restart hpi.service", remaining());
     const state = await serviceState(remaining());
     await checkServiceOwner(unit, state);
@@ -338,12 +410,28 @@ export async function controlDaemon(
     throw new HpiError("daemon_still_running", "A daemon is still reachable outside the removed service");
   return { stopped: true };
 }
+/**
+ * Runs only in the bootstrap worker while its process holds bootstrap.lock: saves a new token, and restarts the
+ * daemon when it runs, so the old token stops working.
+ */
+export async function rotateToken(
+  options: { timeoutMs?: number } = {},
+): Promise<{ token: string; rotated: true }> {
+  const unit = await managedUnit();
+  if (!unit || !savedSecurity(unit).requireToken)
+    throw new HpiError("token_not_required", "The daemon requires no token. Turn it on with: hpi daemon start --require-token");
+  const token = await writeToken(await privateDirectory(savedStateDir(unit)));
+  const state = await serviceState(options.timeoutMs ?? 60000);
+  if (state.MainPID !== "0" || ["active", "activating", "reloading"].includes(state.ActiveState))
+    await controlDaemon("restart", options);
+  return { token, rotated: true };
+}
 export async function configureDaemon(
   options: {
     stateDir?: string;
     listen?: string;
     timeoutMs?: number;
-  } = {},
+  } & Partial<Security> = {},
 ): Promise<DaemonInfo> {
   if (process.platform !== "linux")
     throw new HpiError(
@@ -358,6 +446,18 @@ export async function configureDaemon(
     (saved
       ? Buffer.from(saved, "base64url").toString()
       : join(homedir(), ".hpi"));
+  const savedListen = previous?.match(/^# Listen: (\S+)$/m)?.[1];
+  const listen = options.listen ?? savedListen ?? DEFAULT_LISTEN;
+  // A setting that is given replaces the saved one; the others stay.
+  const kept = previous ? savedSecurity(previous) : NO_SECURITY;
+  const security = normalizeSecurity({
+    requireToken: options.requireToken ?? kept.requireToken,
+    insecure: options.insecure ?? kept.insecure,
+    allowOrigins: options.allowOrigins ?? kept.allowOrigins,
+    allowHosts: options.allowHosts ?? kept.allowHosts,
+  });
+  // Refuse here what the daemon would refuse at every start under systemd.
+  checkListen(parseListen(listen).host, security);
   const stateDir = await privateDirectory(absolutePath(requested));
   await prepareRuntimeDirectory();
   const running = await probe();
@@ -367,10 +467,7 @@ export async function configureDaemon(
       "Another state directory is already served by this user's daemon",
       { running: running.stateDir, requested: stateDir },
     );
-  const savedListen = previous?.match(/^# Listen: (\S+)$/m)?.[1];
-  const listen = options.listen ?? savedListen ?? DEFAULT_LISTEN;
-  parseListen(listen);
-  const content = renderUnit(stateDir, undefined, undefined, listen);
+  const content = renderUnit(stateDir, undefined, undefined, listen, security);
   const changed = previous !== content;
   if (changed) {
     // Keep an interrupted apply distinguishable from a ready configuration on the next SDK call.

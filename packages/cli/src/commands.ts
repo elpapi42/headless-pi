@@ -7,7 +7,7 @@ import {
   InvalidArgumentError,
   Option,
 } from "commander";
-import { connect, startDaemon, stopDaemon, restartDaemon, HpiError } from "@elpapi42/headless-pi-sdk";
+import { connect, startDaemon, stopDaemon, restartDaemon, daemonToken, HpiError } from "@elpapi42/headless-pi-sdk";
 import type {
   Client,
   ConversationOptions,
@@ -207,7 +207,15 @@ function mcpEntry(target: string[], options: McpAddOptions): Record<string, unkn
 }
 
 function ready(title: string, info: DaemonInfo): string {
-  return `${title} (PID ${info.pid}).${info.url ? `\nAddress: ${output.plain(info.url)}` : ""}\nState directory: ${output.plain(info.stateDir)}`;
+  const access = [
+    ...(info.requireToken === undefined ? [] : [`Token: ${info.requireToken ? "required (show it with: hpi daemon token)" : "not required"}`]),
+    ...(info.allowOrigins?.length ? [`Allowed web origins: ${info.allowOrigins.map(output.plain).join(", ")}`] : []),
+    ...(info.allowHosts?.length ? [`Allowed hosts: ${info.allowHosts.map(output.plain).join(", ")}`] : []),
+  ].map((line) => "\n" + line).join("");
+  return `${title} (PID ${info.pid}).${info.url ? `\nAddress: ${output.plain(info.url)}` : ""}\nState directory: ${output.plain(info.stateDir)}${access}`;
+}
+function list(value: string, previous: string[] | false | undefined): string[] {
+  return [...(Array.isArray(previous) ? previous : []), value];
 }
 
 /** Command parsing, presentation, and terminal interaction stay above the public SDK. */
@@ -225,8 +233,8 @@ export async function run(
     output.line(json() ? JSON.stringify(value) : human);
   const connected = async (): Promise<Client> => {
     if (signal.aborted) throw new HpiError("cancelled", "Command canceled");
-    const url = program.opts<{ url?: string }>().url;
-    client ??= await connect(url === undefined ? {} : { url });
+    const { url, token } = program.opts<{ url?: string; token?: string }>();
+    client ??= await connect({ ...(url === undefined ? {} : { url }), ...(token === undefined ? {} : { token }) });
     if (signal.aborted) {
       await client.close();
       throw new HpiError("cancelled", "Command canceled");
@@ -244,6 +252,7 @@ export async function run(
     )
     .option("-v, --version", "Show the installed version")
     .option("--url <url>", "The daemon's address (default: HPI_URL, then this machine's daemon)")
+    .option("--token <token>", "The daemon's token, when it requires one (default: HPI_TOKEN; this machine's daemon needs none)")
     .helpOption("--help", "Show help for this command")
     .helpCommand(false)
     .exitOverride()
@@ -311,18 +320,50 @@ export async function run(
         "--listen <host:port>",
         "Address the HTTP API listens on, saved in the service configuration (first default: 127.0.0.1:24744)",
       )
-      .action(async (options: { stateDir?: string; listen?: string }) => {
+      .option("--require-token", "Require the daemon's token on every request. Saved; show the token with hpi daemon token")
+      .option("--no-require-token", "Stop requiring the token")
+      .option("--insecure", "Allow an address beyond this machine without a token. Saved")
+      .option("--no-insecure", "Stop allowing it")
+      .option("--allow-origin <origin>", "A web origin whose pages may call the API, for example https://app.example.com. Repeatable; saved, replacing the saved list", list)
+      .option("--no-allow-origin", "Allow no web origin")
+      .option("--allow-host <host>", "A Host name that a proxy or tunnel forwards, for example hpi.example.com. Repeatable; saved, replacing the saved list", list)
+      .option("--no-allow-host", "Allow no extra Host name")
+      .action(async (options: {
+        stateDir?: string;
+        listen?: string;
+        requireToken?: boolean;
+        insecure?: boolean;
+        allowOrigin?: string[] | false;
+        allowHost?: string[] | false;
+      }) => {
         const info = await startDaemon({
           ...(options.stateDir === undefined ? {} : { stateDir: options.stateDir }),
           ...(options.listen === undefined ? {} : { listen: options.listen }),
+          ...(options.requireToken === undefined ? {} : { requireToken: options.requireToken }),
+          ...(options.insecure === undefined ? {} : { insecure: options.insecure }),
+          ...(options.allowOrigin === undefined ? {} : { allowOrigins: options.allowOrigin || [] }),
+          ...(options.allowHost === undefined ? {} : { allowHosts: options.allowHost || [] }),
         });
         await report(info, ready("Daemon is ready", info));
       }),
-    "  hpi daemon start\n  hpi daemon start --state-dir /path/to/state\n  hpi daemon start --listen 127.0.0.1:24744",
+    "  hpi daemon start\n  hpi daemon start --state-dir /path/to/state\n  hpi daemon start --listen 127.0.0.1:24744\n  hpi daemon start --listen 0.0.0.0:24744 --require-token\n  hpi daemon start --allow-origin https://app.example.com",
+  );
+  examples(
+    daemon.command("token")
+      .description("Show the token this machine's daemon requires. Turn the token on with hpi daemon start --require-token.")
+      .option("--rotate", "Save a new token and restart the daemon, so the old token stops working")
+      .action(async (options: { rotate?: boolean }) => {
+        const result = await daemonToken(options.rotate ? { rotate: true } : {});
+        await report(
+          result,
+          result.rotated ? `The daemon now requires a new token:\n${output.plain(result.token)}` : output.plain(result.token),
+        );
+      }),
+    "  hpi daemon token\n  hpi daemon token --rotate\n  HPI_URL=http://10.0.0.5:24744 HPI_TOKEN=<token> hpi harness list",
   );
   examples(
     daemon.command("status")
-      .description("Show the daemon's address, process, state directory, and harnesses that failed to recover.")
+      .description("Show the daemon's address, process, state directory, who may call it, and harnesses that failed to recover.")
       .action(async () => {
         const api = await connected();
         const info = await api.health();
@@ -333,7 +374,7 @@ export async function run(
           }`,
         );
       }),
-    "  hpi daemon status\n  hpi daemon status --url http://10.0.0.5:24744",
+    "  hpi daemon status\n  hpi daemon status --url http://10.0.0.5:24744 --token <token>",
   );
   examples(
     daemon.command("stop")

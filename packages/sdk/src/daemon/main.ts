@@ -8,12 +8,22 @@ try {
     options: {
       "state-dir": { type: "string" },
       listen: { type: "string" },
+      "require-token": { type: "boolean" },
+      insecure: { type: "boolean" },
+      "allow-origin": { type: "string", multiple: true },
+      "allow-host": { type: "string", multiple: true },
       "lock-held": { type: "boolean" },
     },
     strict: true,
   });
   const stateDir = textField(values["state-dir"], "state-dir", 4096);
   const listen = values.listen === undefined ? undefined : textField(values.listen, "listen", 300);
+  const security = {
+    requireToken: values["require-token"] === true,
+    insecure: values.insecure === true,
+    allowOrigins: values["allow-origin"] ?? [],
+    allowHosts: values["allow-host"] ?? [],
+  };
   if (process.platform !== "linux" || !process.execve)
     throw new HpiError(
       "unsupported_platform",
@@ -39,6 +49,10 @@ try {
         "--state-dir",
         stateDir,
         ...(listen === undefined ? [] : ["--listen", listen]),
+        ...(security.requireToken ? ["--require-token"] : []),
+        ...(security.insecure ? ["--insecure"] : []),
+        ...security.allowOrigins.flatMap((origin) => ["--allow-origin", origin]),
+        ...security.allowHosts.flatMap((host) => ["--allow-host", host]),
       ],
       process.env,
     );
@@ -46,7 +60,7 @@ try {
     process.umask(0o077);
     const { Server } = await import("./server.js");
     const { settledWrites } = await import("./builtins/mcp/config.js");
-    const server = await Server.open(stateDir, listen === undefined ? {} : { listen });
+    const server = await Server.open(stateDir, { ...security, ...(listen === undefined ? {} : { listen }) });
     let closing = false;
     const stop = () => {
       if (closing) return;

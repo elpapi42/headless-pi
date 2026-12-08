@@ -91,7 +91,28 @@ curl -s -X POST 'http://127.0.0.1:24744/v1/send?harness=worker&conversation=2' -
 curl -sN 'http://127.0.0.1:24744/v1/watch?harness=worker&from=start'
 ```
 
-Clients on the daemon's machine find it from the address it writes to `$XDG_RUNTIME_DIR/hpi/daemon.json`. Clients elsewhere set `HPI_URL`, or pass `--url` to the CLI or `url` to `connect()`. There is no authentication yet: whoever reaches the port has full control. Paths in requests (harness directories, workspaces) are paths on the daemon's machine, and browser sign-ins listen on the daemon's loopback, so a sign-in from another machine pastes the callback address. See the [HTTP API reference](HTTP.md).
+Clients on the daemon's machine find it from the address it writes to `$XDG_RUNTIME_DIR/hpi/daemon.json`. Clients elsewhere set `HPI_URL`, or pass `--url` to the CLI or `url` to `connect()`. Paths in requests (harness directories, workspaces) are paths on the daemon's machine, and browser sign-ins listen on the daemon's loopback, so a sign-in from another machine pastes the callback address. See the [HTTP API reference](HTTP.md).
+
+### Security and remote use
+
+Local use needs no setup: the daemon listens on loopback and asks for no credentials. Requests from web pages are always refused, so a page in your browser cannot call it.
+
+To use a daemon from another machine, the simplest way is an SSH tunnel, which needs no change on the daemon:
+
+```bash
+ssh -N -L 24744:127.0.0.1:24744 me@server &
+HPI_URL=http://127.0.0.1:24744 hpi harness list
+```
+
+To listen on a network address instead, require the token. The daemon refuses such an address without it, unless you pass `--insecure`:
+
+```bash
+hpi daemon start --listen 0.0.0.0:24744 --require-token   # on the server
+hpi daemon token                                          # on the server: shows the token
+HPI_URL=http://server:24744 HPI_TOKEN=<token> hpi harness list
+```
+
+The daemon serves plain HTTP: over a network you do not trust, put it behind a tunnel, a private network such as Tailscale, or a proxy that adds TLS. `hpi daemon token --rotate` replaces the token. `--allow-origin` lets a browser app call the API, and `--allow-host` names the hostname a proxy forwards. See [Security](HTTP.md#security).
 
 See the [CLI reference](packages/cli/README.md), [SDK API and examples](packages/sdk/README.md), [HTTP API](HTTP.md), and [full specification](vision.md).
 
@@ -152,7 +173,7 @@ Durable SQLite holds transcript content. LMDB indexes native entry references an
 
 ## Storage and service operations
 
-The default state directory is `~/.hpi`. Only `startDaemon({ stateDir })` or `hpi daemon start --state-dir PATH` selects another location. The saved unit preserves that location and the listen address. Local clients find the daemon's address in `$XDG_RUNTIME_DIR/hpi/daemon.json`, with a private per-user temporary directory fallback.
+The default state directory is `~/.hpi`. Only `startDaemon({ stateDir })` or `hpi daemon start --state-dir PATH` selects another location. The saved unit preserves that location, the listen address, and who may call the daemon (`--require-token`, `--insecure`, `--allow-origin`, `--allow-host`). A required token is kept in `token` in the state directory (mode 0600). Local clients find the daemon's address in `$XDG_RUNTIME_DIR/hpi/daemon.json`, with a private per-user temporary directory fallback.
 
 LMDB has root `schemaVersion: 1` and a named `harnesses` database. Activity uses four separate named databases: `activity`, `activityConversations`, `activityMeta`, and `activityEntries`. Each harness registry key maps to `{ cwd, name?, desired }`, where desired is `running`, `stopped`, or `absent`. Observed state and errors stay in memory. Native storage lives at `harnesses/<id>/session.sqlite`. Credentials live in private files under `auth/`.
 

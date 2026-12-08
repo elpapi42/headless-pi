@@ -60,7 +60,7 @@ test("help and version support JSON with either flag order and every command acc
     const result = await exec(process.execPath, [cli, ...args], { env });
     const help = JSON.parse(result.stdout);
     assert.equal(help.command, "hpi");
-    assert.equal(help.commands.length, 26);
+    assert.equal(help.commands.length, 27);
     assert.equal(result.stderr, "");
   }
   for (const args of [

@@ -13,7 +13,7 @@ import { join } from "node:path";
 import {
   discoveryFile,
   listenUrl,
-  localDaemonUrl,
+  localDaemon,
   parseListen,
   prepareRuntimeDirectory,
   privateDirectory,
@@ -38,26 +38,28 @@ test("the local daemon's address is read only from a private file in a private r
   try {
     const runtime = await prepareRuntimeDirectory();
     await assert.rejects(
-      localDaemonUrl(),
+      localDaemon(),
       (error) => error.code === "daemon_unavailable",
     );
     await writeFile(discoveryFile(), JSON.stringify({ url: "http://127.0.0.1:5" }), { mode: 0o600 });
-    assert.equal(await localDaemonUrl(), "http://127.0.0.1:5");
+    assert.deepEqual(await localDaemon(), { url: "http://127.0.0.1:5" });
+    await writeFile(discoveryFile(), JSON.stringify({ url: "http://127.0.0.1:5", token: "secret-token-0123456789" }), { mode: 0o600 });
+    assert.deepEqual(await localDaemon(), { url: "http://127.0.0.1:5", token: "secret-token-0123456789" });
     await chmod(runtime, 0o755);
     await assert.rejects(
-      localDaemonUrl(),
+      localDaemon(),
       (error) => error.code === "unsafe_endpoint",
     );
     await chmod(runtime, 0o700);
     await chmod(discoveryFile(), 0o644);
     await assert.rejects(
-      localDaemonUrl(),
+      localDaemon(),
       (error) => error.code === "unsafe_endpoint",
     );
     await chmod(discoveryFile(), 0o600);
     await writeFile(discoveryFile(), JSON.stringify({ url: "file:///etc/passwd" }), { mode: 0o600 });
     await assert.rejects(
-      localDaemonUrl(),
+      localDaemon(),
       (error) => error.code === "daemon_unavailable",
     );
     await mkdir(join(directory, "target"));

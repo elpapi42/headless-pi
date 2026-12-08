@@ -2,13 +2,51 @@
 
 The daemon serves an HTTP API, and the SDK and the `hpi` CLI are its clients. Anything that speaks HTTP can use it directly: JSON for requests and answers, and server-sent events (SSE) for streams.
 
-There is no authentication yet. By default the daemon listens on `127.0.0.1:24744`, so only this machine reaches it. With `hpi daemon start --listen 0.0.0.0:24744`, anyone who reaches the port can do everything the daemon can, which includes running commands as its user.
+By default the daemon listens on `127.0.0.1:24744`, so only this machine reaches it, and it asks for no credentials. Web pages are always refused, and a token can be required: see [Security](#security).
 
 ## Address
 
 - The daemon listens on `--listen <host:port>` (`hpi daemon start --listen`, saved in the service; first default `127.0.0.1:24744`). Port `0` picks a free port.
 - The running daemon writes its address to `$XDG_RUNTIME_DIR/hpi/daemon.json` (mode 0600). Clients on the same machine read it there.
 - Clients elsewhere use `HPI_URL`, `hpi --url`, or `connect({ url })`. These come before the local file.
+
+## Security
+
+Whoever can call the API can do everything the daemon can, which includes running commands as its user. Local use needs no setup, and three protections cover the rest.
+
+### Web pages are refused (always on)
+
+A web page can make a browser send requests to `127.0.0.1`. Two checks stop that, and neither affects curl, the CLI, the SDK, or any program that is not a browser:
+
+- **`Host`.** A daemon on a loopback address answers only when `Host` is `127.0.0.1`, `localhost` or `[::1]` (any port). Any other name gets `403 forbidden_host`. This stops a page whose domain was pointed at `127.0.0.1` (DNS rebinding). A proxy or tunnel that forwards its own name needs `hpi daemon start --allow-host <host>`. An allowed host with a port matches only that port.
+- **`Origin`.** A request that carries an `Origin` header gets `403 forbidden_origin`. Browsers send it on every request that could change something or whose answer a page could read; other clients do not send it. To let a browser app call the API, allow its origin with `hpi daemon start --allow-origin <scheme://host[:port]>`. An allowed origin gets the CORS headers, and its `OPTIONS` preflight gets `204`.
+
+### The token (opt-in)
+
+`hpi daemon start --require-token` makes every request carry `Authorization: Bearer <token>`; `--no-require-token` turns it off. A missing or wrong token gets `401 unauthorized` with `WWW-Authenticate: Bearer`, on every route, `/v1/health` included.
+
+- The daemon creates the token the first time it is required and keeps it in `<state directory>/token` (mode 0600). There is one token.
+- `hpi daemon token` shows it. `hpi daemon token --rotate` saves a new one and restarts the daemon, so the old one stops working.
+- Clients on the daemon's machine need no setup: the daemon writes the token next to its address in `daemon.json`, which only its user can read. That token is sent only to the local daemon.
+- Clients elsewhere set `HPI_TOKEN`, or pass `--token` to the CLI or `token` to `connect()`.
+
+```bash
+curl -s -H "Authorization: Bearer $HPI_TOKEN" http://10.0.0.5:24744/v1/harness/list
+```
+
+### Addresses beyond this machine
+
+The daemon refuses to listen on an address that is not loopback without the token (`insecure_listen`). `--insecure` allows it, for a network where everyone who reaches the port is trusted. On such an address any `Host` is accepted; web pages are still refused.
+
+The daemon serves plain HTTP, so over a network the token and everything else can be read in transit. Use an encrypted path:
+
+- An SSH tunnel: `ssh -L 24744:127.0.0.1:24744 <host>`, then `HPI_URL=http://127.0.0.1:24744`. The daemon stays on loopback and needs no token.
+- A private network such as Tailscale or WireGuard, with `--listen <its address>:24744 --require-token`.
+- A reverse proxy or tunnel that adds TLS, with `--require-token` and `--allow-host <its hostname>`.
+
+Other users of the daemon's machine can reach `127.0.0.1`. On a shared machine, require the token.
+
+`GET /v1/health` reports `requireToken`, `allowOrigins` and `allowHosts`, never the token. These settings are saved in the service, like `--listen`: a later `hpi daemon start` keeps the ones it is not given. `--allow-origin` and `--allow-host` repeat, and each use replaces the saved list; `--no-allow-origin` and `--no-allow-host` empty it.
 
 ## Routes
 
@@ -54,6 +92,8 @@ A success is `200` with the result as JSON. An error is `{ "error": { "code", "m
 | Status | Codes |
 | --- | --- |
 | 400 | `invalid_request`, `invalid_cursor`, other `invalid_*` |
+| 401 | `unauthorized` (the token is required and missing or wrong; with `WWW-Authenticate: Bearer`) |
+| 403 | `forbidden_host`, `forbidden_origin` |
 | 404 | `route_not_found`, `harness_not_found`, `conversation_not_found`, other `*_not_found` |
 | 405 | `method_not_allowed` (with `Allow`) |
 | 409 | `conversation_busy`, `conversation_idle`, `harness_stopped`, `name_conflict`, `daemon_restarted`, `auth_in_progress` |
@@ -61,7 +101,7 @@ A success is `200` with the result as JSON. An error is `{ "error": { "code", "m
 | 429 | `*_limit` |
 | 500 | anything else |
 
-Every answer carries `Hpi-Instance`, the daemon's instance id. A request that sends `Hpi-Instance` with another id gets `daemon_restarted`, so a client learns that the daemon it knew is gone. The header is optional.
+Every answer to an accepted caller carries `Hpi-Instance`, the daemon's instance id (a 401 or 403 does not). A request that sends `Hpi-Instance` with another id gets `daemon_restarted`, so a client learns that the daemon it knew is gone. The header is optional.
 
 ## Activity: `GET /v1/watch`
 

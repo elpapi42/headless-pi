@@ -130,3 +130,23 @@ test("a local extension named skills replaces the built-in one", async (t) => {
   assert.equal(await agent.sections.find((section) => section.key === "skills").render({}, context), "local list");
   assert.equal(agent.tools.find((tool) => tool.name === "skill"), undefined);
 });
+
+test("the skills setting callers sets who may call the skill tool", async (t) => {
+  const w = await workspace(t);
+  await w.write("pdf/SKILL.md", skill("name: pdf\ndescription: PDFs."));
+  const config = (value) => writeFile(join(w.cwd, ".hpi", "config.json"), JSON.stringify(value));
+  const offered = (agent) => ({
+    model: agent.tools.some((tool) => tool.name === "skill"),
+    tools: agent.callable.some((tool) => tool.name === "skill"),
+  });
+  assert.deepEqual(offered((await open(t, w.cwd)).agent), { model: true, tools: true });
+  await config({ skills: { callers: ["tools"] } });
+  assert.deepEqual(offered((await open(t, w.cwd)).agent), { model: false, tools: true });
+  await config({ skills: { callers: ["model"] } });
+  assert.deepEqual(offered((await open(t, w.cwd)).agent), { model: true, tools: false });
+  await config({ skills: { callers: ["model", "tools"] } });
+  assert.deepEqual(offered((await open(t, w.cwd)).agent), { model: true, tools: true });
+  await rm(join(w.root), { recursive: true, force: true });
+  await config({ skills: { callers: [] } });
+  await assert.rejects(open(t, w.cwd), (error) => error.code === "invalid_config" && error.message.includes("skills.callers"));
+});

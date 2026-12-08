@@ -192,6 +192,19 @@ test("Config validates only what is read and names the file and key path", async
   rejects(() => tool.boolean("label"), "tool.label");
   rejects(() => tool.names("extra"), "tool.extra");
   rejects(() => tool.section("deep").integer("level"), "tool.deep.level");
+  await writeFile(file, JSON.stringify({ a: { callers: ["tools"] }, b: { callers: ["model", "tools", "model"] },
+    c: { callers: [] }, d: { callers: ["x"] }, e: { callers: "tools" }, f: { callers: [1] }, g: {} }));
+  const callers = await Config.read(cwd);
+  assert.deepEqual(callers.section("a").callers("callers"), ["tools"]);
+  assert.deepEqual(callers.section("b").callers("callers"), ["model", "tools"]);
+  assert.equal(callers.section("g").callers("callers"), undefined);
+  for (const key of ["c", "d", "e", "f"])
+    assert.throws(() => callers.section(key).callers("callers"), (error) => {
+      assert.equal(error.code, "invalid_config");
+      assert.ok(error.message.includes(file), error.message);
+      assert.ok(error.message.includes(`${key}.callers must be a non-empty array of "model" and "tools"`), error.message);
+      return true;
+    });
 });
 
 test("system-prompt is a built-in extension: SYSTEM.md as the untagged system section, nothing when missing or empty", async (t) => {

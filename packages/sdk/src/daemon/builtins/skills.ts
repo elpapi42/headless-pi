@@ -3,6 +3,7 @@ import { basename, dirname, join } from "node:path";
 import { defineExtension, defineTool, section } from "@earendil-works/pi-durable";
 import { obj, opt, str } from "@earendil-works/pi-schema";
 import { parseDocument } from "yaml";
+import { withCallers } from "./callers.js";
 import type { BuiltinExtension } from "./index.js";
 
 export interface Skill {
@@ -96,11 +97,12 @@ export function skillList(skills: readonly Skill[]): string | undefined {
 
 /**
  * The workspace's skills in `.hpi/skills/`, found when the harness starts, as the tagged `skills` section, with the
- * `skill` tool that loads one. Without skills it adds neither.
+ * `skill` tool that loads one. Without skills it adds neither. Setting `callers` sets who may call `skill`.
  */
 export const skills: BuiltinExtension = {
   name: "skills",
-  async create(workspace) {
+  async create(workspace, config) {
+    const callers = config.callers("callers");
     const found = await findSkills(join(workspace, ".hpi", "skills"));
     if (!found.length) return defineExtension({ name: "skills" });
     const byName = new Map(found.map((skill) => [skill.name, skill]));
@@ -132,6 +134,6 @@ export const skills: BuiltinExtension = {
         };
       },
     });
-    return defineExtension({ name: "skills", tools: [skill], sections: [section("skills", () => list)] });
+    return defineExtension({ name: "skills", tools: withCallers([skill], callers), sections: [section("skills", () => list)] });
   },
 };

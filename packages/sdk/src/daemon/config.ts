@@ -71,6 +71,19 @@ export class Config {
     return [...new Set(value as string[])];
   }
 
+  /** Who may call a tool: a non-empty list of "model" and "tools", deduplicated in order. */
+  callers(key: string): ("model" | "tools")[] | undefined {
+    const value = this.get(key);
+    if (value === undefined) return undefined;
+    if (
+      !Array.isArray(value) ||
+      value.length === 0 ||
+      !value.every((item) => item === "model" || item === "tools")
+    )
+      throw this.invalid(key, 'a non-empty array of "model" and "tools"');
+    return [...new Set(value as ("model" | "tools")[])];
+  }
+
   /** An error about this key, naming the file and the key's full path. */
   invalid(key: string, expected: string): HpiError {
     return new HpiError(

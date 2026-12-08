@@ -42,12 +42,14 @@ try {
   } else {
     process.umask(0o077);
     const { Server } = await import("./server.js");
+    const { settledWrites } = await import("./builtins/mcp/config.js");
     const server = await Server.open(stateDir);
     let closing = false;
     const stop = () => {
       if (closing) return;
       closing = true;
-      void server.close().catch((error) => {
+      // MCP token refreshes write .hpi/mcp.json; a rotated refresh token that is not saved is lost.
+      void server.close().then(settledWrites).catch((error) => {
         process.stderr.write(
           JSON.stringify({ error: errorInfo(error) }) + "\n",
         );

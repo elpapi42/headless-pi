@@ -32,7 +32,7 @@ import { extensionSelection, idField, HpiError, textField } from "../protocol.js
 import { Activities } from "./activities.js";
 import { ActivityCapture } from "./activity-capture.js";
 import { ActivityStore } from "./activity-store.js";
-import { builtins } from "./builtins/index.js";
+import { type BuiltinHost, builtins } from "./builtins/index.js";
 import { Config } from "./config.js";
 import { discoverExtensions } from "./extensions.js";
 
@@ -92,6 +92,9 @@ export class Runtime {
   private environments = new Map<string, NodeExecutionEnv>();
   private closeHistory?: () => Promise<void>;
   private hooks?: ReturnType<typeof registerHooks>;
+  private closeBuiltins?: () => Promise<unknown>;
+  /** What built-in extensions gave the daemon to control them, by extension name. */
+  services = new Map<string, unknown>();
   private constructor(
     readonly native: Harness,
     readonly storage: Storage,
@@ -111,6 +114,9 @@ export class Runtime {
     } = {},
   ): Promise<Runtime> {
     const registry = createRegistry();
+    const closers: (() => Promise<void>)[] = [];
+    const services = new Map<string, unknown>();
+    const closeBuiltins = () => Promise.allSettled(closers.map((close) => close()));
     let settings: HarnessOptions["settings"];
     let hooks: ReturnType<typeof registerHooks> | undefined;
     if (!options.readOnly) {
@@ -140,19 +146,8 @@ export class Runtime {
       });
       try {
         const config = await Config.read(spec.cwd);
-        for (const builtin of builtins) {
-          let extension: Extension;
-          try {
-            extension = await builtin.create(spec.cwd, config.section(builtin.name));
-          } catch (error) {
-            if (error instanceof HpiError) throw error;
-            throw new HpiError(
-              "invalid_extension",
-              `Built-in extension ${builtin.name}: ${String(error)}`,
-            );
-          }
-          registry.install(extension);
-        }
+        // Local extensions load first, so a built-in one they replace is never created.
+        const local: Extension[] = [];
         const directory = join(spec.cwd, ".hpi", "extensions");
         for (const file of await discoverExtensions(directory)) {
           try {
@@ -171,8 +166,7 @@ export class Runtime {
               throw new Error(
                 "Must default-export a Durable extension or array of extensions",
               );
-            for (const extension of exports)
-              registry.install(extension as Extension);
+            local.push(...(exports as Extension[]));
           } catch (error) {
             throw new HpiError(
               "invalid_extension",
@@ -180,6 +174,42 @@ export class Runtime {
             );
           }
         }
+        for (const builtin of builtins) {
+          // A local extension of the same name takes the built-in's place.
+          const replacement = local.find((extension) => extension.name === builtin.name);
+          if (replacement) {
+            registry.install(replacement);
+            continue;
+          }
+          let installed: Extension | undefined;
+          let latest: Extension | undefined;
+          const host: BuiltinHost = {
+            replace(extension) {
+              if (!installed) {
+                latest = extension;
+                return;
+              }
+              if (registry.snapshot().extension(builtin.name) !== installed) return;
+              installed = extension;
+              registry.install(extension);
+            },
+            onClose: (close) => void closers.push(close),
+            provide: (service) => void services.set(builtin.name, service),
+          };
+          let extension: Extension;
+          try {
+            extension = await builtin.create(spec.cwd, config.section(builtin.name), host);
+          } catch (error) {
+            if (error instanceof HpiError) throw error;
+            throw new HpiError(
+              "invalid_extension",
+              `Built-in extension ${builtin.name}: ${String(error)}`,
+            );
+          }
+          installed = latest ?? extension;
+          registry.install(installed);
+        }
+        for (const extension of local) registry.install(extension);
         const defaults = config.names("defaultExtensions");
         if (defaults !== undefined) {
           try {
@@ -193,6 +223,7 @@ export class Runtime {
         }
       } catch (error) {
         hooks.deregister();
+        await closeBuiltins();
         throw error;
       }
     }
@@ -203,6 +234,7 @@ export class Runtime {
       storage = await openNodeSqliteStorage(file);
     } catch (error) {
       hooks?.deregister();
+      await closeBuiltins();
       throw error;
     }
     let runtime: Runtime | undefined;
@@ -251,9 +283,12 @@ export class Runtime {
       // Keep ownership of environments created after open, too.
       runtime.environments = envs;
       runtime.closeHistory = ownedHistory?.close;
+      runtime.closeBuiltins = closeBuiltins;
+      runtime.services = services;
       return runtime;
     } catch (error) {
       hooks?.deregister();
+      await closeBuiltins();
       await storage.close(context).catch(() => {});
       await ownedHistory?.close();
       await Promise.allSettled(
@@ -561,6 +596,7 @@ export class Runtime {
     try {
       await this.native.close(context);
     } finally {
+      await this.closeBuiltins?.();
       await this.closeHistory?.();
       this.activities?.close();
       this.hooks?.deregister();

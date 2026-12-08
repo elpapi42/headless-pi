@@ -128,6 +128,8 @@ Each extension describes its own tools in its prompt sections when it needs to; 
 
 "codemode" brings Pi Durable's code mode extension, built with "createCodemodeExtension()" and the QuickJS worker sandbox of "@earendil-works/pi-codemode", with its "models" (classify, generateImages, the catalog), so upstream changes to scripts arrive with a Pi Durable update. Two things change: Pi Durable's "codemode" section, which lists tool declarations, is replaced by a tagged "codemode" section of guidance on working in scripts (round trips, finding tools, what a script can do), and the two passages of the tool's description that point at that list are rewritten. "guidance": false leaves the section out. When Pi Durable rewrites those passages, nothing is replaced and the tests fail.
 
+"mcp" connects the MCP servers of "<cwd>/.hpi/mcp.json" with "@earendil-works/pi-mcp": stdio and streamable HTTP, with static headers, a "headersCommand" whose JSON output becomes headers, OAuth tokens, or the client credentials grant. Credentials are per workspace and live in the file in plain text, which the daemon alone writes, atomically and with mode 0600; OAuth tokens and registered clients are in each entry's "oauth.state". Servers connect in parallel at harness start, which waits for them at most 15 seconds; a failed server does not fail the harness, is retried in the background with backoff unless it needs credentials, and its tools appear in running conversations when it connects: the extension installs a new version of itself in the registry, unless a local "mcp" extension replaced it. Tools are "mcp__<server>__<tool>" with "replay: unsafe" and "callers" from the settings (default "tools"). Failures return "{ error }". The tagged "mcp" section says how scripts find a server's tools and lists each server with its tool prefix and count, or why it is not connected. "hpi mcp add, list, login, logout, remove, reconnect" (next) write the file through the daemon and relay sign-in like "hpi auth login".
+
 A built-in extension that brings tools reads "callers" from its section of ".hpi/config.json" and gives it to all of its tools: a non-empty array of "model" and "tools", as Pi Durable defines it. Unset leaves the tools callable by both. Any other value prevents startup with the file path and the key. Extensions without tools do not read it.
 
 Extension discovery supports direct files and immediate folders inside ".hpi/extensions/". Supported module suffixes are ".js", ".mjs", ".ts", and ".mts", excluding ".d.ts" and ".d.mts" declarations. A folder's "package.json" can declare "pi.extensions" as an array of explicit relative module paths. This declaration takes precedence, including an empty array that selects no entry points. Without a declaration, select the first available "index.ts", "index.js", "index.mts", or "index.mjs", in that order. Discovery does not recurse into helper folders or expand manifest globs. Entry points import helper modules normally.
@@ -142,7 +144,7 @@ Each running harness reads "<cwd>/.hpi/config.json" at startup:
 
 ```json
 {
-  "defaultExtensions": ["system-prompt", "workspace-agents", "skills", "coding-tools", "codemode"]
+  "defaultExtensions": ["system-prompt", "workspace-agents", "skills", "coding-tools", "codemode", "mcp"]
 }
 ```
 
@@ -492,17 +494,9 @@ Multiple clients must be able to interact with the same harness without competin
 
 End goal: Turn Pi Durable into an always-on, local, multi-client agent runtime with a minimal CLI/SDK control plane, reusable by independent applications without embedding or managing the harness themselves.
 
-Optional MCP extension
+MCP
 
-MCP support is a standalone native extension, kept in its own repository and installed manually into "<cwd>/.hpi/extensions/mcp". It depends on the official "@earendil-works/pi-mcp" client independently of the Headless Pi SDK and CLI. Headless Pi has no MCP-specific API or extension lifecycle contract.
-
-The extension named "mcp" reads only "<cwd>/.hpi/mcp.json" with an "mcpServers" object. Every configured server loads at daemon startup, and tools register before Durable recovery. Conversation selection enables or disables the whole extension. All MCP tools use "callers: [tools]" and "replay: unsafe". They are called through codemode and uncertain external calls are not automatically repeated.
-
-Its own "manage.mjs" script supports add, list, login, and remove. Add receives an HTTP endpoint or a stdio command, connects, discovers tools, and completes OAuth when required before saving configuration. Login reauthorizes an existing HTTP server. Secret header input is hidden. OAuth credentials and script-supplied secret headers live outside the workspace in private, endpoint-bound files under the user's data directory. Refresh updates use cross-process locking. The script does not install MCP server packages.
-
-Add and login support the generic "client_credentials" grant with an explicit token endpoint, client ID, and scopes. Client secrets are requested through hidden input and saved with access tokens in private storage. The runtime requests replacement tokens before use near expiry, or after a rejected token, under the same cross-process lock. HTTP Basic and form-body client authentication are supported. Token endpoints require HTTPS outside loopback and redirects are refused. No provider-specific setup helper or Headless Pi API is required. A successful explicit grant switch replaces the previous local authentication. Configuration changes still require a daemon restart; token renewal does not.
-
-Configuration remains editable without the script. HTTP URLs and stdio programs are supported; raw sockets require an adapter. Changes take effect through "hpi daemon restart", without hot reload or per-server extension selection. Failed discovery fails the affected harness startup. The extension owns its connections and signal cleanup. Connections remain loaded until daemon shutdown, including after a harness stops. Provider authorization is not revoked by removing local configuration.
+MCP is the built-in "mcp" extension (see built-in extensions). The standalone MCP extension, installed by hand into "<cwd>/.hpi/extensions/mcp" with its own "manage.mjs" and private credential files, came before it; a local extension named "mcp" still replaces the built-in one.
 
 11. Project Structure and Package Boundaries
 

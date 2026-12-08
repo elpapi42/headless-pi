@@ -201,6 +201,7 @@ Headless Pi ships extensions of its own. They install before the workspace's loc
 | `skills` | The skills in `<cwd>/.hpi/skills/` as the tagged `skills` prompt section, one `- name: description` line each, and the `skill` tool, which returns a skill's folder and its `SKILL.md`. Without skills it adds neither. | `callers`, `describeTools` |
 | `coding-tools` | Pi Durable's coding tools: `read`, `write`, `edit`, `bash`, and any tool it adds later. `read` prepares images with pi-images. A script that reads a whole text file gets all of it, up to `maxScriptRead`, while the model still gets the first page. Its tools are described in the tagged `coding-tools` section. | `callers`, `maxScriptRead`, `describeTools` |
 | `codemode` | Pi Durable's `codemode` tool, which runs JavaScript in a QuickJS sandbox (a worker thread) that calls the conversation's tools as `tools.<name>(args)`, and the `models` scripts use to call classifier and image models. Instead of Pi Durable's list of tool declarations, it adds the tagged `codemode` section: how to work in scripts and find tools. | `guidance` |
+| `mcp` | The tools of the MCP servers in `<cwd>/.hpi/mcp.json`, stdio and streamable HTTP, as `mcp__<server>__<tool>`, and the tagged `mcp` section: how scripts find a server's tools, then each server with its tool prefix and tool count, or why it is not connected. Without servers it adds neither. | `callers` (default `["tools"]`) |
 
 A skill is a folder with a `SKILL.md` that starts with YAML frontmatter: `description` is required, `name` defaults to the folder's name, and other fields are ignored. Skills are found recursively, through symlinks, skipping `.git` and `node_modules`; a folder with a `SKILL.md` is not searched further. A skill without valid frontmatter or a description, or whose name an earlier skill took, is skipped with a warning line on the daemon's stderr. The `skill` tool reads `SKILL.md` when called, so edits to a skill's text apply without a restart; adding, removing, or renaming a skill needs one.
 
@@ -212,6 +213,24 @@ A built-in extension with tools describes them in its own section, generated fro
 
 `codemode` is Pi Durable's code mode extension as it is, with one change: its section listing the declarations of the tools scripts can call is replaced by guidance on working in scripts, since each extension describes its own tools. The two passages of the tool's description that point at that list are rewritten (scripts find the tools the prompt leaves out with `ALL_TOOLS`, `searchTools`, and `describeTool`). `guidance: false` leaves the section out, for a workspace that writes its own. Scripts choose a classifier or image model per call, by provider and id, from the daemon's model catalog; its credentials are the ones of `hpi auth login <provider>`, or the provider's API key variable in the daemon's environment. A call to a model without credentials resolves with `stopReason: "error"` and a message. At most 4 model calls of one script run at once, a limit of Pi Durable.
 
+`mcp` reads `<cwd>/.hpi/mcp.json`, in the format other MCP clients use:
+
+```json
+{
+  "mcpServers": {
+    "files": { "command": "npx", "args": ["-y", "some-mcp-server"], "env": { "TOKEN": "${TOKEN}" } },
+    "tracker": { "url": "https://mcp.example.com/mcp" },
+    "search": { "url": "https://search.example.com/mcp", "headers": { "Authorization": "Bearer ${SEARCH_KEY}" } }
+  }
+}
+```
+
+A stdio server has `command`, and optionally `args`, `env`, and `cwd` (relative to the workspace). An HTTP server has `url`, and optionally `headers`, `headersCommand`, a shell command run in the workspace that prints a JSON object of headers (run again after a 401), and `oauth`. Both take `timeout` in seconds (default 60) and `enabled: false`. `${NAME}` in a command, its arguments, `env`, `cwd`, `url`, `headers`, and `oauth.clientSecret` takes the daemon's environment variable. Credentials may also be written in the file as they are: the daemon writes it with mode 0600.
+
+An HTTP server without an `Authorization` or API key header uses OAuth. The daemon keeps its registered client and tokens in the entry's `oauth.state`, sends the access token, refreshes it before it expires or after a 401, and writes the new tokens back to the file. `oauth` also takes `clientId`, `clientSecret`, `callbackPort`, `callbackUrl`, `scope`, `clientName`, `clientRegistration` (`auto`, `dcr`, or `cimd`), and `authServerMetadataUrl`. With `grantType: "client_credentials"`, `clientId`, `clientSecret`, and `tokenUrl` (and optionally `scope` and `tokenAuthMethod`, `client_secret_basic` by default), the daemon requests its own tokens from the token endpoint. A server that needs a person to sign in reports `needs-login`.
+
+Servers connect at the same time when the harness starts, which waits at most 15 seconds for them. A server that fails does not stop the harness: the section says why it is not connected, a server that failed for any reason other than its credentials is retried in the background (after 5 seconds, then twice as long each time, up to 5 minutes), and its tools appear in running conversations when it connects. A server that changes its tool list updates them too. Tools are named `mcp__<server>__<tool>` (shortened with a hash past 64 characters), take the server's input schema, and return its structured content, or the text when the tool declares no output schema. A tool call that fails, or that the server answers with an error, returns `{ error }` to a script instead of throwing. Text past 1 MB keeps its start and its end around a marker. Tool calls are never repeated after a restart (`replay: "unsafe"`), and a call is sent again only when the server forgot the session. A file that is not valid JSON fails startup; an invalid server entry only fails that server.
+
 Built-in extensions read their files when the harness starts; restart the daemon after editing them. Each one reads its settings from the key in `.hpi/config.json` that has its name, and only the fields it knows. They are selected like any other extension: with no `defaultExtensions` every one is enabled, and conversations add or remove them by name. A local extension with the same name replaces a built-in one in its place, so a workspace can change how any of them works.
 
 ## Extension selection
@@ -220,7 +239,7 @@ Set harness defaults in `<cwd>/.hpi/config.json`, using registered extension nam
 
 ```json
 {
-  "defaultExtensions": ["system-prompt", "workspace-agents", "skills", "coding-tools", "codemode"]
+  "defaultExtensions": ["system-prompt", "workspace-agents", "skills", "coding-tools", "codemode", "mcp"]
 }
 ```
 

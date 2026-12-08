@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import {
   Command,
   CommanderError,
@@ -14,7 +15,7 @@ import type {
   ErrorInfo,
   SendOptions,
 } from "@elpapi42/headless-pi-sdk";
-import { login } from "./auth.js";
+import { interactive, login } from "./auth.js";
 import * as output from "./output.js";
 import {
   explicitTarget,
@@ -135,6 +136,72 @@ function helpJson(command: Command): object {
         ? {}
         : { default: option.defaultValue }),
     })),
+  };
+}
+
+function pair(value: string, previous: Record<string, string>): Record<string, string> {
+  const index = value.indexOf("=");
+  if (index <= 0) throw new InvalidArgumentError("Expected NAME=VALUE.");
+  return { ...previous, [value.slice(0, index)]: value.slice(index + 1) };
+}
+
+type McpAddOptions = {
+  workspace?: string;
+  header: Record<string, string>;
+  env: Record<string, string>;
+  cwd?: string;
+  headersCommand?: string;
+  oauthClientId?: string;
+  oauthClientSecret?: string;
+  callbackPort?: number;
+  scope?: string;
+  registration?: "auto" | "dcr" | "cimd";
+  authServerMetadataUrl?: string;
+  grant?: "client_credentials";
+  tokenUrl?: string;
+  tokenAuthMethod?: "client_secret_basic" | "client_secret_post";
+  timeout?: number;
+  device?: boolean;
+  login: boolean;
+};
+
+/** The `.hpi/mcp.json` entry for `hpi mcp add`: a URL makes an HTTP server, anything after `--` a stdio command. */
+function mcpEntry(target: string[], options: McpAddOptions): Record<string, unknown> {
+  if (!target.length) throw new InvalidArgumentError("Give a URL, or a command after --.");
+  const timeout = options.timeout === undefined ? {} : { timeout: options.timeout };
+  if (target.length === 1 && /^https?:\/\//i.test(target[0]!)) {
+    const oauth = Object.fromEntries(
+      Object.entries({
+        grantType: options.grant,
+        clientId: options.oauthClientId,
+        clientSecret: options.oauthClientSecret,
+        callbackPort: options.callbackPort,
+        scope: options.scope,
+        clientRegistration: options.registration,
+        authServerMetadataUrl: options.authServerMetadataUrl,
+        tokenUrl: options.tokenUrl,
+        tokenAuthMethod: options.tokenAuthMethod,
+      }).filter(([, value]) => value !== undefined),
+    );
+    if (Object.keys(options.env).length || options.cwd)
+      throw new InvalidArgumentError("--env and --cwd are for commands; HTTP servers take --header.");
+    return {
+      url: target[0],
+      ...(Object.keys(options.header).length ? { headers: options.header } : {}),
+      ...(options.headersCommand ? { headersCommand: options.headersCommand } : {}),
+      ...(Object.keys(oauth).length ? { oauth } : {}),
+      ...timeout,
+    };
+  }
+  if (Object.keys(options.header).length || options.headersCommand || options.oauthClientId || options.grant)
+    throw new InvalidArgumentError("--header, --headers-command and OAuth options are for URLs; commands take --env.");
+  const [command, ...args] = target;
+  return {
+    command,
+    ...(args.length ? { args } : {}),
+    ...(Object.keys(options.env).length ? { env: options.env } : {}),
+    ...(options.cwd ? { cwd: options.cwd } : {}),
+    ...timeout,
   };
 }
 
@@ -672,6 +739,127 @@ export async function run(
         );
       }),
     "  hpi auth logout openai@work\n  hpi auth logout openrouter --json",
+  );
+  const mcp = group(
+    "mcp",
+    "Connect a workspace to MCP servers, in its .hpi/mcp.json. Running harnesses of the workspace pick up changes.",
+  );
+  const workspaceOption = (command: Command) =>
+    command.option("-w, --workspace <dir>", "The workspace whose .hpi/mcp.json to change (default: current directory)");
+  const workspaceOf = (options: { workspace?: string }) => resolve(options.workspace ?? process.cwd());
+  examples(
+    workspaceOption(mcp.command("add"))
+      .description(
+        "Add a server and set up what it needs: OAuth sign-in in your browser, a key, or a client secret. A URL adds an HTTP server; a command after -- adds a local one.",
+      )
+      .argument("<name>", "Server name; its tools are mcp__<name>__<tool>")
+      .argument("<target...>", "URL, or -- followed by a command and its arguments")
+      .option("--header <name=value>", "HTTP header, for example Authorization=Bearer ${KEY} (repeatable)", pair, {})
+      .option("--env <name=value>", "Environment variable of the command (repeatable)", pair, {})
+      .option("--cwd <dir>", "Working directory of the command, relative to the workspace")
+      .option("--headers-command <command>", "Shell command that prints a JSON object of headers, run again after a 401")
+      .option("--oauth-client-id <id>", "A client registered with the server's authorization server")
+      .option("--oauth-client-secret <secret>", "Its secret")
+      .option("--callback-port <port>", "Fixed loopback port of the redirect URI http://127.0.0.1:<port>/callback", positive)
+      .option("--scope <scopes>", "OAuth scopes to request, separated by spaces")
+      .addOption(new Option("--registration <how>", "How to identify without a client ID").choices(["auto", "dcr", "cimd"]))
+      .option("--auth-server-metadata-url <url>", "Authorization server metadata to use instead of discovery")
+      .addOption(new Option("--grant <grant>", "OAuth grant for a machine client").choices(["client_credentials"]))
+      .option("--token-url <url>", "Token endpoint for client credentials")
+      .addOption(new Option("--token-auth-method <method>", "How client credentials authenticate").choices(["client_secret_basic", "client_secret_post"]))
+      .option("--timeout <seconds>", "Connection and request timeout (default 60)", positive)
+      .option("--device", "Sign in with a device code instead of a browser redirect")
+      .option("--no-login", "Save the server without signing in or asking for a key")
+      .action(async (name: string, target: string[], options: McpAddOptions) => {
+        const entry = mcpEntry(target, options);
+        const client = await connected();
+        const server = await interactive(json(), signal, (interaction) =>
+          client.mcp.add(workspaceOf(options), name, entry, interaction, {
+            login: options.login,
+            ...(options.device ? { device: true } : {}),
+          }),
+        );
+        await report(server, output.mcpServer(server, "Added"));
+      }),
+    "  hpi mcp add tracker https://mcp.example.com/mcp\n  hpi mcp add search https://search.example.com/mcp --header 'Authorization=Bearer ${SEARCH_KEY}'\n  hpi mcp add files -- npx -y some-mcp-server --root .\n  hpi mcp add tracker https://mcp.example.com/mcp --device",
+  );
+  examples(
+    workspaceOption(mcp.command("add-json"))
+      .description("Add a server from its .hpi/mcp.json entry, then set up what it needs, as add does")
+      .argument("<name>", "Server name")
+      .argument("<json>", "The entry, for example '{\"url\": \"https://mcp.example.com/mcp\"}'")
+      .option("--device", "Sign in with a device code instead of a browser redirect")
+      .option("--no-login", "Save the server without signing in or asking for a key")
+      .action(async (name: string, text: string, options: { workspace?: string; device?: boolean; login: boolean }) => {
+        let entry: unknown;
+        try {
+          entry = JSON.parse(text);
+        } catch {
+          throw new InvalidArgumentError("The entry must be JSON.");
+        }
+        const client = await connected();
+        const server = await interactive(json(), signal, (interaction) =>
+          client.mcp.add(workspaceOf(options), name, entry as Record<string, unknown>, interaction, {
+            login: options.login,
+            ...(options.device ? { device: true } : {}),
+          }),
+        );
+        await report(server, output.mcpServer(server, "Added"));
+      }),
+    `  hpi mcp add-json tracker '{"url": "https://mcp.example.com/mcp"}'`,
+  );
+  examples(
+    workspaceOption(mcp.command("list"))
+      .description("List the workspace's servers, with their status in its running harness. Secrets are never shown.")
+      .action(async (options: { workspace?: string }) => {
+        const items = await (await connected()).mcp.list(workspaceOf(options));
+        await report(items, output.mcpServers(items));
+      }),
+    "  hpi mcp list\n  hpi mcp list -w ~/project --json",
+  );
+  examples(
+    workspaceOption(mcp.command("login"))
+      .description("Sign in to a server again, in your browser or with a device code")
+      .argument("<name>", "Server name")
+      .option("--device", "Sign in with a device code instead of a browser redirect")
+      .action(async (name: string, options: { workspace?: string; device?: boolean }) => {
+        const client = await connected();
+        const server = await interactive(json(), signal, (interaction) =>
+          client.mcp.login(workspaceOf(options), name, interaction, options.device ? { device: true } : {}),
+        );
+        await report(server, output.mcpServer(server, "Signed in to"));
+      }),
+    "  hpi mcp login tracker\n  hpi mcp login tracker --device",
+  );
+  examples(
+    workspaceOption(mcp.command("logout"))
+      .description("Forget a server's tokens. The provider is not told; revoke access there if needed.")
+      .argument("<name>", "Server name")
+      .action(async (name: string, options: { workspace?: string }) => {
+        const server = await (await connected()).mcp.logout(workspaceOf(options), name);
+        await report(server, output.mcpServer(server, "Signed out of"));
+      }),
+    "  hpi mcp logout tracker",
+  );
+  examples(
+    workspaceOption(mcp.command("remove"))
+      .description("Remove a server from the workspace")
+      .argument("<name>", "Server name")
+      .action(async (name: string, options: { workspace?: string }) => {
+        const receipt = await (await connected()).mcp.remove(workspaceOf(options), name);
+        await report(receipt, `Removed MCP server ${output.plain(receipt.name)}.`);
+      }),
+    "  hpi mcp remove tracker",
+  );
+  examples(
+    workspaceOption(mcp.command("reconnect"))
+      .description("Read .hpi/mcp.json again in the workspace's running harnesses, and connect one server, or every one, again")
+      .argument("[name]", "Server name")
+      .action(async (name: string | undefined, options: { workspace?: string }) => {
+        const items = await (await connected()).mcp.reconnect(workspaceOf(options), name);
+        await report(items, output.mcpServers(items));
+      }),
+    "  hpi mcp reconnect\n  hpi mcp reconnect tracker",
   );
   examples(
     program

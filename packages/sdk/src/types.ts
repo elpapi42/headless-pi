@@ -293,5 +293,49 @@ export interface Client {
     /** Chat models of every configured provider, or of one provider. */
     list(options?: { provider?: string }): Promise<ModelInfo[]>;
   };
+  /**
+   * The MCP servers of a workspace's `.hpi/mcp.json`. `workspace` is an absolute path. The daemon writes the file and
+   * reloads the workspace's running harnesses after each change. `add` and `login` may prompt through `interaction`, as
+   * `auth.login` does.
+   */
+  mcp: {
+    list(workspace: string): Promise<McpServerInfo[]>;
+    /**
+     * Saves the entry, then (unless `login: false`) asks the server what it needs: OAuth sign-in in a browser (or with a
+     * device code, `device: true`), a key, or a client secret. A failed sign-in leaves the entry saved.
+     */
+    add(
+      workspace: string,
+      name: string,
+      server: McpServerEntry,
+      interaction: AuthInteraction,
+      options?: { login?: boolean; device?: boolean },
+    ): Promise<McpServerInfo>;
+    login(workspace: string, name: string, interaction: AuthInteraction, options?: { device?: boolean }): Promise<McpServerInfo>;
+    /** Forgets the server's tokens. The provider is not told. */
+    logout(workspace: string, name: string): Promise<McpServerInfo>;
+    remove(workspace: string, name: string): Promise<{ name: string; removed: true }>;
+    /** Reads the file again in running harnesses and connects one server, or all, again. */
+    reconnect(workspace: string, name?: string): Promise<McpServerInfo[]>;
+  };
   close(): Promise<void>;
 }
+/** An entry of `.hpi/mcp.json`: `{ command, args?, env?, cwd? }` or `{ url, headers?, headersCommand?, oauth? }`, plus `timeout?` and `enabled?`. */
+export type McpServerEntry = Record<string, unknown>;
+/** One MCP server of a workspace, as `hpi mcp` reports it. Never contains secrets. */
+export type McpServerInfo = {
+  name: string;
+  kind: "stdio" | "http" | "unknown";
+  /** The URL, or the command and its arguments. */
+  target: string;
+  enabled: boolean;
+  auth: "none" | "headers" | "headers-command" | "oauth" | "client-credentials";
+  /** Whether OAuth or client credentials tokens are saved. */
+  signedIn: boolean;
+  /** From a running harness of the workspace, or a test connection after a change; absent when unknown. */
+  status?: "connecting" | "connected" | "needs-login" | "needs-key" | "failed" | "disabled";
+  error?: string;
+  /** The server's name for itself. */
+  title?: string;
+  tools?: number;
+};

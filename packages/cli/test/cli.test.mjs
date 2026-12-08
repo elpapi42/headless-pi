@@ -60,7 +60,7 @@ test("help and version support JSON with either flag order and every command acc
     const result = await exec(process.execPath, [cli, ...args], { env });
     const help = JSON.parse(result.stdout);
     assert.equal(help.command, "hpi");
-    assert.equal(help.commands.length, 18);
+    assert.equal(help.commands.length, 25);
     assert.equal(result.stderr, "");
   }
   for (const args of [
@@ -90,6 +90,13 @@ test("help and version support JSON with either flag order and every command acc
     ["auth", "login"],
     ["auth", "list"],
     ["auth", "logout"],
+    ["mcp", "add"],
+    ["mcp", "add-json"],
+    ["mcp", "list"],
+    ["mcp", "login"],
+    ["mcp", "logout"],
+    ["mcp", "remove"],
+    ["mcp", "reconnect"],
     ["models"],
   ]) {
     const result = await exec(

@@ -203,6 +203,7 @@ export class Connection implements Client {
         "conversation.list",
         "auth.list",
         "models.list",
+        "mcp.list",
         "watch",
         "unwatch",
         "watch.next",
@@ -414,27 +415,45 @@ export class Connection implements Client {
     }
   };
   readonly auth: Client["auth"] = {
-    login: async (provider, interaction, options = {}) => {
-      if (interaction.signal?.aborted)
-        throw new HpiError("auth_cancelled", "Authentication cancelled");
-      const id = randomUUID();
-      this.interactions.set(id, interaction);
-      const cancel = () => {
-        void this.rpc("auth.cancel", { loginId: id }).catch(() => {});
-      };
-      interaction.signal?.addEventListener("abort", cancel, { once: true });
-      try {
-        return await this.rpc("auth.login", { provider, ...options }, 0, id);
-      } finally {
-        this.interactions.delete(id);
-        interaction.signal?.removeEventListener("abort", cancel);
-      }
-    },
+    login: (provider, interaction, options = {}) =>
+      this.interactive("auth.login", { provider, ...options }, interaction),
     list: () => this.rpc("auth.list", {}),
     logout: (provider) => this.rpc("auth.logout", { provider }),
   };
   readonly models: Client["models"] = {
     list: (options = {}) => this.rpc("models.list", { ...options }),
+  };
+  /** Runs a command that may prompt through `interaction`, which a cancel ends on the daemon too. */
+  private async interactive<T>(
+    command: "auth.login" | "mcp.add" | "mcp.login",
+    args: Record<string, unknown>,
+    interaction: AuthInteraction,
+  ): Promise<T> {
+    if (interaction.signal?.aborted)
+      throw new HpiError("auth_cancelled", "Authentication cancelled");
+    const id = randomUUID();
+    this.interactions.set(id, interaction);
+    const cancel = () => {
+      void this.rpc("auth.cancel", { loginId: id }).catch(() => {});
+    };
+    interaction.signal?.addEventListener("abort", cancel, { once: true });
+    try {
+      return await this.rpc(command, args, 0, id);
+    } finally {
+      this.interactions.delete(id);
+      interaction.signal?.removeEventListener("abort", cancel);
+    }
+  }
+  readonly mcp: Client["mcp"] = {
+    list: (workspace) => this.rpc("mcp.list", { workspace }),
+    add: (workspace, name, server, interaction, options = {}) =>
+      this.interactive("mcp.add", { workspace, name, server, ...options }, interaction),
+    login: (workspace, name, interaction, options = {}) =>
+      this.interactive("mcp.login", { workspace, name, ...options }, interaction),
+    logout: (workspace, name) => this.rpc("mcp.logout", { workspace, name }, 0),
+    remove: (workspace, name) => this.rpc("mcp.remove", { workspace, name }, 0),
+    reconnect: (workspace, name) =>
+      this.rpc("mcp.reconnect", { workspace, ...(name === undefined ? {} : { name }) }, 0),
   };
 }
 export async function connect(

@@ -1,6 +1,7 @@
 import { once } from "node:events";
 import { stripVTControlCharacters } from "node:util";
 import type {
+  McpServerInfo,
   Activity,
   AuthEvent,
   CompactReceipt,
@@ -109,6 +110,43 @@ export function credentials(items: CredentialInfo[]): string {
       item.type === "oauth" ? "OAuth" : "API key",
     ]),
   );
+}
+const MCP_STATUS: Record<string, string> = {
+  connecting: "connecting",
+  connected: "connected",
+  "needs-login": "needs sign-in",
+  "needs-key": "needs credentials",
+  failed: "failed",
+  disabled: "disabled",
+};
+const MCP_AUTH: Record<McpServerInfo["auth"], string> = {
+  none: "none",
+  headers: "headers",
+  "headers-command": "headers command",
+  oauth: "OAuth",
+  "client-credentials": "client credentials",
+};
+export function mcpServers(items: McpServerInfo[]): string {
+  if (!items.length)
+    return "No MCP servers. Add one with: hpi mcp add <name> <url>";
+  return table(
+    ["NAME", "TARGET", "AUTH", "STATUS", "TOOLS"],
+    items.map((item) => [
+      item.name,
+      item.target,
+      MCP_AUTH[item.auth] + (item.auth === "oauth" || item.auth === "client-credentials" ? (item.signedIn ? " (signed in)" : "") : ""),
+      item.enabled ? (item.status ? MCP_STATUS[item.status] ?? item.status : "not running") : "disabled",
+      item.tools ?? "",
+    ]),
+  );
+}
+export function mcpServer(item: McpServerInfo, done: string): string {
+  const status = item.status === "connected"
+    ? `connected${item.title ? ` to ${plain(item.title)}` : ""}, ${item.tools} ${item.tools === 1 ? "tool" : "tools"}`
+    : item.status
+      ? MCP_STATUS[item.status] ?? item.status
+      : "not tested";
+  return `${done} MCP server ${plain(item.name)}: ${status}.${item.error ? `\n${plain(item.error)}` : ""}`;
 }
 export function models(items: ModelInfo[]): string {
   if (!items.length)

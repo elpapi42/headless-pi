@@ -24,6 +24,12 @@ export const COMMANDS = [
   "auth.list",
   "auth.logout",
   "models.list",
+  "mcp.list",
+  "mcp.add",
+  "mcp.login",
+  "mcp.logout",
+  "mcp.remove",
+  "mcp.reconnect",
 ] as const;
 export type Command = (typeof COMMANDS)[number];
 export type Request = {

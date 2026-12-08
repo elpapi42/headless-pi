@@ -2,7 +2,7 @@ import { createInterface } from "node:readline";
 import { Writable } from "node:stream";
 import { input, password, select } from "@inquirer/prompts";
 import { HpiError } from "@elpapi42/headless-pi-sdk";
-import type { AuthPrompt, Client } from "@elpapi42/headless-pi-sdk";
+import type { AuthInteraction, AuthPrompt, Client } from "@elpapi42/headless-pi-sdk";
 import { authEvent, plain } from "./output.js";
 
 /** Piped machine input can arrive before the daemon's first prompt. */
@@ -97,17 +97,19 @@ class Answers {
   }
 }
 
-export async function login(
-  client: Client,
-  provider: string,
+/**
+ * The terminal side of a daemon sign-in: events on stderr, prompts in the terminal, or, with `--json` and piped stdin,
+ * JSON prompts on stderr answered by lines on stdin. `run` gets the interaction; prompt failures win over its error.
+ */
+export async function interactive<T>(
   json: boolean,
   signal: AbortSignal,
-  account?: string,
-): Promise<{ provider: string; type: string }> {
+  run: (interaction: AuthInteraction) => Promise<T>,
+): Promise<T> {
   const answers = json && !process.stdin.isTTY ? new Answers() : undefined;
   let inputFailure: unknown;
   try {
-    return await client.auth.login(provider, {
+    return await run({
       signal,
       notify(event) {
         process.stderr.write(
@@ -184,11 +186,23 @@ export async function login(
           throw error;
         }
       },
-    }, account === undefined ? {} : { account });
+    });
   } catch (error) {
     throw inputFailure ?? error;
   } finally {
     answers?.close();
     process.stdin.pause();
   }
+}
+
+export function login(
+  client: Client,
+  provider: string,
+  json: boolean,
+  signal: AbortSignal,
+  account?: string,
+): Promise<{ provider: string; type: string }> {
+  return interactive(json, signal, (interaction) =>
+    client.auth.login(provider, interaction, account === undefined ? {} : { account }),
+  );
 }

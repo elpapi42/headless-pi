@@ -48,6 +48,14 @@ hpi abort [-h <harness>] [-c <conversation>] [--background]
 hpi auth login <provider> [--account <name>]
 hpi auth list
 hpi auth logout <provider>
+hpi mcp add <name> <url> [-w <dir>] [--header <name=value>] [--headers-command <cmd>] [--oauth-client-id <id>] [--oauth-client-secret <secret>] [--callback-port <port>] [--scope <scopes>] [--registration <auto|dcr|cimd>] [--auth-server-metadata-url <url>] [--grant client_credentials --token-url <url> [--token-auth-method <method>]] [--timeout <s>] [--device] [--no-login]
+hpi mcp add <name> [-w <dir>] [--env <name=value>] [--cwd <dir>] [--timeout <s>] -- <command> [args...]
+hpi mcp add-json <name> <json> [-w <dir>] [--device] [--no-login]
+hpi mcp list [-w <dir>]
+hpi mcp login <name> [-w <dir>] [--device]
+hpi mcp logout <name> [-w <dir>]
+hpi mcp remove <name> [-w <dir>]
+hpi mcp reconnect [name] [-w <dir>]
 hpi models [--provider <id>]
 ```
 
@@ -63,7 +71,7 @@ For `send`, `compact`, `abort`, and `conversation configure`, an omitted convers
 
 Missing and ambiguous context returns actionable errors. JSON errors use `harness_context_missing`, `harness_ambiguous`, `conversation_context_missing`, or `conversation_ambiguous`, with candidates and an explicit command example in `details`. Conversation ambiguity reports up to two IDs and `more: true` when another page exists. Human receipts identify the resolved targets. Harness listing, daemon commands, and authentication remain global.
 
-The two creation forms are one command, for 15 operations. Every command accepts `--json`. Get command-specific arguments, options, and examples with `hpi harness start --help` or `hpi help harness start`. `hpi --version` shows the installed version. Help and version also support `--json`.
+The two creation forms are one command, and so are the two forms of `mcp add`, for 22 operations. Every command accepts `--json`. Get command-specific arguments, options, and examples with `hpi harness start --help` or `hpi help harness start`. `hpi --version` shows the installed version. Help and version also support `--json`.
 
 `daemon start` writes or updates the managed systemd user unit, enables startup and lingering, starts the service, and checks ZeroMQ readiness. Only this command accepts `--state-dir`. The default is `~/.hpi`, and the unit saves the location. A different location conflicts with a running daemon.
 
@@ -131,6 +139,8 @@ Errors use stderr and a nonzero exit code. With `--json`, their existing shape i
 `hpi auth login openai --account work` signs in a second identity for the same provider. The account is a provider of its own, `openai@work`: use `--model openai@work/<model>`, and `hpi auth logout openai@work`. The same form works as the provider argument, `hpi auth login openai@work`. Plain `openai` stays the unnamed account. Account names use lower-case letters, digits, `.`, `_`, and `-`, start with a letter or digit, and have at most 32 characters. Providers with a dynamic model list do not support named accounts.
 
 `hpi auth list` shows each saved credential's provider and type, never its secret. `hpi auth logout <provider>` removes one. A named account stops existing with its credential: conversations that use it fail until you sign in again under the same name.
+
+`hpi mcp` manages the MCP servers of a workspace's `.hpi/mcp.json`: the current directory, or `-w <dir>`. The daemon writes the file and reloads the workspace's running harnesses. `add` takes a URL for an HTTP server, or a command after `--` for a local one, saves the entry, and sets up what the server needs: sign-in in your browser (the daemon prints the address and also takes the address your browser was sent to, pasted, when the browser runs elsewhere), a device code with `--device`, or a key, for which it asks the header, the scheme, and the key, hidden. `--no-login` only saves and tests. `${NAME}` in headers, URLs, commands, and `--env` values is the daemon's environment variable, expanded when connecting. `list` shows each server's target, authentication, status in a running harness (`not running` without one), and tool count, never a secret. `login` signs in again, `logout` forgets tokens, `remove` deletes the entry, and `reconnect` reads the file again and reconnects one server or all. Like `auth login`, `add` and `login` accept `--json` with structured prompts on stderr and answers on stdin.
 
 `hpi models` lists the chat models of every configured provider, with the `provider/model` value that `--model` accepts, the context window, the output limit, reasoning support, and input types. A provider is configured when it has a saved credential or when the daemon's own environment configures it (an API key variable, or ambient credentials). The daemon's environment is the systemd service's, not your shell's.
 

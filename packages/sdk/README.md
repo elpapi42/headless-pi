@@ -85,6 +85,11 @@ All three operations share the bootstrap lock. Stop and restart reject unsupport
 | `auth.list()` | Saved credentials as `{ provider, type }[]`, without secrets. |
 | `auth.logout(provider)` | Remove a saved credential. Returns `{ provider, removed: true }`. |
 | `models.list({ provider? }?)` | Chat models of every configured provider, or of one. |
+| `mcp.list(workspace)` | The servers of `<workspace>/.hpi/mcp.json` as `McpServerInfo[]`, with their status in a running harness of the workspace. |
+| `mcp.add(workspace, name, entry, interaction, { login?, device? }?)` | Save an entry, then set up what the server needs, prompting through `interaction` as `auth.login` does. |
+| `mcp.login(workspace, name, interaction, { device? }?)` | Sign in to a server again. |
+| `mcp.logout(workspace, name)` / `mcp.remove(workspace, name)` | Forget a server's tokens / remove it. |
+| `mcp.reconnect(workspace, name?)` | Read the file again in running harnesses and connect one server, or all, again. |
 | `close()` | Close this client's connection and subscriptions. |
 
 Harness IDs have six random lowercase letters or digits, with collision retries. Names are unique. Conversation, entry, task, and submission IDs are native positive integers scoped to a harness. Tool call and request IDs are strings.
@@ -133,6 +138,17 @@ const models = await client.models.list();
 `models.list()` returns the chat models a conversation can use now: those of every provider with a saved credential or with configuration in the daemon's environment, after the provider's own credential rules. `model` is the value `conversations.create` accepts. `{ provider }` restricts the list to one provider and returns `provider_not_found` for an unknown ID. A provider whose configuration check fails is left out. Image and classifier models are not listed.
 
 The daemon supplies the provider with the app name `Headless Pi` and one stable installation UUID saved in `auth/.device-id`. OpenAI account login requires that host identity. The UUID persists across daemon restarts and is separate from the LMDB harness registry.
+
+### MCP servers
+
+```ts
+const tracker = await client.mcp.add("/abs/project", "tracker", { url: "https://mcp.example.com/mcp" }, interaction);
+// { name: "tracker", kind: "http", target, enabled: true, auth: "oauth", signedIn: true, status: "connected", title, tools: 12 }
+```
+
+`mcp.*` calls name the workspace by absolute path; the daemon is the only writer of its `.hpi/mcp.json`. `add` refuses a name that exists (`mcp_server_exists`), saves the entry, and then, unless `login: false`, prepares the server. An HTTP server with an authentication header, a `headersCommand`, or nothing to ask is only tested. Client credentials without a secret ask for it. Otherwise the daemon sends `initialize` without a token: a 401 or 403 (or a JSON-RPC error about authentication) with OAuth metadata (RFC 9728 protected resource metadata, then RFC 8414 authorization server metadata) starts sign-in; without metadata it asks for a key: the header (default `Authorization`), the scheme (`Bearer`, `Basic`, or none), and the key, as a `secret` prompt. A server that answers but also publishes OAuth metadata asks whether to sign in. A failed set-up leaves the entry saved, and the result carries the error.
+
+Browser sign-in uses the configured `oauth.clientId`, else a Client ID Metadata Document published by Headless Pi when the authorization server supports them, else dynamic client registration, else it asks for the client ID and secret of an app the person registers with the redirect URI it names (`http://127.0.0.1:47823/callback` unless `oauth.callbackPort` or `oauth.callbackUrl` say otherwise). The daemon listens on loopback for the redirect and sends an `auth_url` event; a `manual_code` prompt takes the address the browser was sent to instead, for a browser on another machine, and is cancelled when the redirect arrives. `device: true` uses the device authorization grant (RFC 8628) instead: a `device_code` event with the code and the address, while the daemon polls; the client is the configured one or one registered for the device grant. Sign-in times out after 5 minutes (15 for a device code). Only one sign-in per server runs at a time (`auth_in_progress`). `login` on a stdio server or one with header credentials returns `mcp_no_login`; on client credentials it requests a new token. `logout` removes `oauth.state` (tokens and the registered client) without telling the provider. Running harnesses of the workspace reconnect the server after `login` and `logout`, and reload the file after `add` and `remove`.
 
 ## Activity
 

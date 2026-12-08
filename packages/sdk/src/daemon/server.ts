@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { chmod } from "node:fs/promises";
-import { isAbsolute, join } from "node:path";
+import { chmod, stat } from "node:fs/promises";
+import { isAbsolute, join, resolve } from "node:path";
 import { Router } from "zeromq";
 import { builtinModels } from "@earendil-works/pi-ai/providers/all";
 import type { MutableModels } from "@earendil-works/pi-ai";
@@ -30,6 +30,16 @@ import {
   restoreAccounts,
 } from "./accounts.js";
 import { Credentials } from "./auth.js";
+import { McpHost } from "./builtins/mcp/host.js";
+import {
+  addServer,
+  listServers,
+  loginServer,
+  logoutServer,
+  reconnectServers,
+  removeServer,
+} from "./builtins/mcp/manage.js";
+import type { SignInUi } from "./builtins/mcp/signin.js";
 import { Reconciler } from "./reconciler.js";
 import { Store } from "./store.js";
 import { boundary, ZERO, type Position } from "./activity-store.js";
@@ -90,6 +100,12 @@ const allowed: Record<Request["command"], readonly string[]> = {
   "auth.list": [],
   "auth.logout": ["provider"],
   "models.list": ["provider"],
+  "mcp.list": ["workspace"],
+  "mcp.add": ["workspace", "name", "server", "login", "device"],
+  "mcp.login": ["workspace", "name", "device"],
+  "mcp.logout": ["workspace", "name"],
+  "mcp.remove": ["workspace", "name"],
+  "mcp.reconnect": ["workspace", "name"],
 };
 export class Server {
   readonly instanceId = randomUUID();
@@ -380,53 +396,7 @@ export class Server {
       throw new HpiError("provider_not_found", "Provider is not supported");
     const abort = new AbortController();
     this.logins.set(request.id, { peer, abort, provider });
-    const prompt = async (
-      native: import("@earendil-works/pi-ai").AuthPrompt,
-    ): Promise<string> => {
-      const promptId = randomUUID();
-      const { signal, ...wire } = native;
-      if (abort.signal.aborted || signal?.aborted)
-        throw new HpiError("auth_cancelled", "Authentication cancelled");
-      return new Promise<string>((resolve, reject) => {
-        const cancel = () => {
-          this.send(peer, {
-            type: "auth.prompt.cancel",
-            id: request.id,
-            promptId,
-          });
-          finish(new HpiError("auth_cancelled", "Authentication cancelled"));
-        };
-        const finish = (error?: unknown, answer?: string) => {
-          this.prompts.delete(promptId);
-          clearTimeout(timer);
-          signal?.removeEventListener("abort", cancel);
-          abort.signal.removeEventListener("abort", cancel);
-          if (error) reject(error);
-          else resolve(answer!);
-        };
-        const timer = setTimeout(
-          () =>
-            finish(
-              new HpiError("auth_timeout", "Authentication input timed out"),
-            ),
-          300000,
-        );
-        this.prompts.set(promptId, {
-          peer,
-          login: request.id,
-          resolve: (answer) => finish(undefined, answer),
-          reject: (error) => finish(error),
-        });
-        signal?.addEventListener("abort", cancel, { once: true });
-        abort.signal.addEventListener("abort", cancel, { once: true });
-        this.send(peer, {
-          type: "auth.prompt",
-          id: request.id,
-          promptId,
-          prompt: wire,
-        });
-      });
-    };
+    const prompt = this.relay(peer, request.id, abort.signal);
     try {
       const choices: ("api_key" | "oauth")[] = [];
       if (registered.auth.apiKey?.login) choices.push("api_key");
@@ -486,6 +456,95 @@ export class Server {
         !(await this.credentials.read(provider).catch(() => true))
       )
         this.models.deleteProvider(provider);
+    }
+  }
+  /** Prompts the client that sent request `id`, and waits for its answer, until `abort` or 5 minutes pass. */
+  private relay(
+    peer: Peer,
+    id: string,
+    abort: AbortSignal,
+  ): (prompt: import("../types.js").AuthPrompt) => Promise<string> {
+    return async (native) => {
+      const promptId = randomUUID();
+      const { signal, ...wire } = native;
+      if (abort.aborted || signal?.aborted)
+        throw new HpiError("auth_cancelled", "Authentication cancelled");
+      return new Promise<string>((resolve, reject) => {
+        const cancel = () => {
+          this.send(peer, { type: "auth.prompt.cancel", id, promptId });
+          finish(new HpiError("auth_cancelled", "Authentication cancelled"));
+        };
+        const finish = (error?: unknown, answer?: string) => {
+          this.prompts.delete(promptId);
+          clearTimeout(timer);
+          signal?.removeEventListener("abort", cancel);
+          abort.removeEventListener("abort", cancel);
+          if (error) reject(error);
+          else resolve(answer!);
+        };
+        const timer = setTimeout(
+          () => finish(new HpiError("auth_timeout", "Authentication input timed out")),
+          300000,
+        );
+        this.prompts.set(promptId, {
+          peer,
+          login: id,
+          resolve: (answer) => finish(undefined, answer),
+          reject: (error) => finish(error),
+        });
+        signal?.addEventListener("abort", cancel, { once: true });
+        abort.addEventListener("abort", cancel, { once: true });
+        this.send(peer, { type: "auth.prompt", id, promptId, prompt: wire });
+      });
+    };
+  }
+  /** The absolute workspace of an `mcp.*` request, which must exist. */
+  private async workspace(value: unknown): Promise<string> {
+    const workspace = textField(value, "workspace", 4096);
+    if (!isAbsolute(workspace))
+      throw new HpiError("invalid_request", "Workspace must be an absolute path");
+    const info = await stat(workspace).catch(() => undefined);
+    if (!info?.isDirectory())
+      throw new HpiError("workspace_not_found", `Workspace ${workspace} is not a directory`);
+    return resolve(workspace);
+  }
+  /** The MCP servers of the workspace's running harnesses, to reload after a change. */
+  private mcpHosts(workspace: string): McpHost[] {
+    return this.reconciler
+      .list()
+      .filter((harness) => harness.actual === "running" && resolve(harness.cwd) === workspace)
+      .flatMap((harness) => {
+        try {
+          const host = this.reconciler.runtime(harness.id).services.get("mcp");
+          return host instanceof McpHost ? [host] : [];
+        } catch {
+          return [];
+        }
+      });
+  }
+  /** Runs an `mcp.*` command that may prompt the client, like `auth.login`. */
+  private async mcpInteractive<T>(
+    peer: Peer,
+    request: Request,
+    key: string,
+    run: (ui: SignInUi) => Promise<T>,
+  ): Promise<T> {
+    if (this.logins.size >= 16)
+      throw new HpiError("auth_limit", "Too many active authentication sessions");
+    for (const login of this.logins.values())
+      if (login.provider === key)
+        throw new HpiError("auth_in_progress", "Another sign-in to this server is in progress");
+    const abort = new AbortController();
+    this.logins.set(request.id, { peer, abort, provider: key });
+    try {
+      return await run({
+        prompt: this.relay(peer, request.id, abort.signal),
+        notify: (event) => this.send(peer, { type: "auth.event", id: request.id, event }),
+        signal: abort.signal,
+      });
+    } finally {
+      abort.abort();
+      this.logins.delete(request.id);
     }
   }
   private async handle(peer: Peer, request: Request): Promise<unknown> {
@@ -770,6 +829,46 @@ export class Server {
         await this.models.logout(provider);
         if (isAccount(provider)) this.models.deleteProvider(provider);
         return { provider, removed: true };
+      }
+      case "mcp.list": {
+        const workspace = await this.workspace(a.workspace);
+        return listServers(workspace, this.mcpHosts(workspace));
+      }
+      case "mcp.add": {
+        const workspace = await this.workspace(a.workspace);
+        const name = textField(a.name, "name", 64);
+        if (a.login !== undefined && typeof a.login !== "boolean")
+          throw new HpiError("invalid_request", "login must be true or false");
+        if (a.device !== undefined && typeof a.device !== "boolean")
+          throw new HpiError("invalid_request", "device must be true or false");
+        return this.mcpInteractive(peer, request, `mcp:${workspace}:${name}`, (ui) =>
+          addServer(workspace, name, a.server, ui, this.mcpHosts(workspace), {
+            login: a.login as boolean | undefined,
+            device: a.device as boolean | undefined,
+          }),
+        );
+      }
+      case "mcp.login": {
+        const workspace = await this.workspace(a.workspace);
+        const name = textField(a.name, "name", 64);
+        if (a.device !== undefined && typeof a.device !== "boolean")
+          throw new HpiError("invalid_request", "device must be true or false");
+        return this.mcpInteractive(peer, request, `mcp:${workspace}:${name}`, (ui) =>
+          loginServer(workspace, name, ui, this.mcpHosts(workspace), { device: a.device as boolean | undefined }),
+        );
+      }
+      case "mcp.logout": {
+        const workspace = await this.workspace(a.workspace);
+        return logoutServer(workspace, textField(a.name, "name", 64), this.mcpHosts(workspace));
+      }
+      case "mcp.remove": {
+        const workspace = await this.workspace(a.workspace);
+        return removeServer(workspace, textField(a.name, "name", 64), this.mcpHosts(workspace));
+      }
+      case "mcp.reconnect": {
+        const workspace = await this.workspace(a.workspace);
+        const name = a.name === undefined ? undefined : textField(a.name, "name", 64);
+        return reconnectServers(workspace, name, this.mcpHosts(workspace));
       }
       case "models.list": {
         const only =

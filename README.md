@@ -67,6 +67,19 @@ Run `hpi models` to list the chat models of every configured provider. To use mo
 
 For OpenAI account login, run `hpi auth login openai`, use the arrow keys to choose OAuth, and open the displayed authorization URL. Secrets and manual callback codes stay hidden. Interactive prompts require a terminal. For automation, `auth login --json` writes structured prompts and instructions to stderr and accepts newline-separated answers through stdin. The daemon keeps one stable installation UUID in `auth/.device-id` for provider flows that require a host identity.
 
+Connect a workspace to MCP servers with `hpi mcp`, from the workspace or with `-w <dir>`:
+
+```bash
+hpi mcp add tracker https://mcp.example.com/mcp      # signs in in your browser if the server needs it
+hpi mcp add tracker https://mcp.example.com/mcp --device   # or with a code, for a browser elsewhere
+hpi mcp add search https://search.example.com/mcp --header 'Authorization=Bearer ${SEARCH_KEY}'
+hpi mcp add files -- npx -y some-mcp-server
+hpi mcp list
+hpi mcp login tracker / logout tracker / remove tracker / reconnect
+```
+
+`add` saves the server in `.hpi/mcp.json`, then asks it what it needs: OAuth sign-in (with a client registered dynamically, a client ID metadata document, or an app you register), a key (it asks for the header and the key), or nothing. The daemon writes the file and reloads the workspace's running harnesses, so a new server's tools appear in their conversations without a restart. Secrets stay in the file (mode 0600) and never appear in output.
+
 See the [CLI reference](packages/cli/README.md), [SDK API and examples](packages/sdk/README.md), and [full specification](vision.md).
 
 ## Extensions and activity

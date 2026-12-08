@@ -1,23 +1,28 @@
 import { randomUUID } from "node:crypto";
-import { chmod, stat } from "node:fs/promises";
+import { once } from "node:events";
+import { readFile, rm, stat } from "node:fs/promises";
+import { createServer } from "node:http";
+import type { IncomingMessage, Server as HttpServer, ServerResponse } from "node:http";
 import { isAbsolute, join, resolve } from "node:path";
-import { Router } from "zeromq";
 import { builtinModels } from "@earendil-works/pi-ai/providers/all";
 import type { MutableModels } from "@earendil-works/pi-ai";
 import {
-  encode,
+  DEFAULT_LISTEN,
   errorInfo,
-  idField,
-  MAX_QUEUE_BYTES,
-  MAX_QUEUE_ITEMS,
-  optionalBoolean,
-  parseRequest,
   HpiError,
+  idField,
+  INSTANCE_HEADER,
+  MAX_BODY_BYTES,
+  optionalBoolean,
+  QUERY_ARGUMENTS,
+  queryValue,
+  record,
+  ROUTES,
+  statusFor,
   textField,
-  VERSION,
 } from "../protocol.js";
-import type { Frame, Request } from "../protocol.js";
-import { endpoint, prepareRuntimeDirectory } from "../paths.js";
+import type { Command, Route } from "../protocol.js";
+import { atomicWrite, discoveryFile, listenUrl, parseListen, prepareRuntimeDirectory } from "../paths.js";
 import type {
   ConversationConfiguration,
   ConversationOptions,
@@ -44,6 +49,7 @@ import { Reconciler } from "./reconciler.js";
 import { Store } from "./store.js";
 import { boundary, ZERO, type Position } from "./activity-store.js";
 import { visibility, visible, historyPage } from "./history.js";
+/** One open `GET /v1/watch` stream. */
 type Watch = {
   harness: string;
   conversationId?: number;
@@ -51,91 +57,117 @@ type Watch = {
   after: Position;
   high: number;
   follow: boolean;
-  reading: boolean;
-  notified: boolean;
   rules: Awaited<ReturnType<typeof visibility>>;
-};
-type Peer = {
-  key: string;
-  route: Buffer;
-  session: string;
-  lastSeen: number;
-  abort: AbortController;
-  pending: Set<string>;
-  subscriptions: Map<string, Watch>;
+  /** New activity was committed since the last page was read. */
+  pending: boolean;
+  wake?: () => void;
+  /** Ends the stream with an `end` event. */
+  stop?: (error?: ErrorInfo) => void;
 };
 type Prompt = {
-  peer: Peer;
   login: string;
   resolve: (answer: string) => void;
   reject: (error: unknown) => void;
 };
-type Outbound<F = Frame> = F extends Frame ? Omit<F, "v" | "instance"> : never;
-const allowed: Record<Request["command"], readonly string[]> = {
-  health: [],
-  "harness.start": ["ref", "name", "baseDir"],
-  "harness.list": [],
-  "harness.stop": ["ref"],
-  "harness.destroy": ["ref"],
-  "conversation.create": ["ref", "model", "fork", "at", "extensions", "requestId"],
-  "conversation.configure": ["ref", "conversationId", "extensions", "model"],
-  "conversation.list": ["ref", "limit", "cursor"],
-  send: [
-    "ref",
-    "conversationId",
-    "message",
-    "requestId",
-    "whenBusy",
-    "whenIdle",
-    "wait",
-  ],
-  watch: ["ref", "conversationId", "tree", "subscriptionId", "from", "follow"],
-  "watch.next": ["subscriptionId"],
-  unwatch: ["subscriptionId", "all"],
-  compact: ["ref", "conversationId", "instructions", "wait"],
-  abort: ["ref", "conversationId", "background"],
-  "auth.login": ["provider", "account"],
-  "auth.answer": ["promptId", "answer"],
-  "auth.cancel": ["loginId"],
-  "auth.list": [],
-  "auth.logout": ["provider"],
-  "models.list": ["provider"],
-  "mcp.list": ["workspace"],
-  "mcp.add": ["workspace", "name", "server", "login", "device"],
-  "mcp.login": ["workspace", "name", "device"],
-  "mcp.logout": ["workspace", "name"],
-  "mcp.remove": ["workspace", "name"],
-  "mcp.reconnect": ["workspace", "name"],
+/** What a command handler gets from its HTTP request. */
+type Call = {
+  /** Aborted when the caller's connection closes. */
+  signal: AbortSignal;
+  /** Starts a sign-in's event stream with its `login` event. */
+  begin(loginId: string): void;
+  /** Sends an event on a started sign-in stream. */
+  event(name: string, data: unknown): void;
 };
+const KEEPALIVE_MS = 15000;
+const ROUTE_BY_PATH = new Map<string, [Command, Route]>(
+  (Object.entries(ROUTES) as [Command, Route][]).map(([command, route]) => [route.path, [command, route]]),
+);
+/** Server-sent events on one response. */
+class EventStream {
+  constructor(private readonly res: ServerResponse) {
+    res.writeHead(200, {
+      "content-type": "text/event-stream; charset=utf-8",
+      "cache-control": "no-store",
+      "x-accel-buffering": "no",
+    });
+    res.flushHeaders();
+  }
+  get open(): boolean {
+    return !this.res.writableEnded && !this.res.destroyed;
+  }
+  /** False when the caller's buffer is full: wait for `drained()` before sending more. */
+  send(event: string, data: unknown, id?: string): boolean {
+    if (!this.open) return true;
+    return this.res.write(`${id === undefined ? "" : `id: ${id}\n`}event: ${event}\ndata: ${JSON.stringify(data ?? null)}\n\n`);
+  }
+  comment(text: string): void {
+    if (this.open) this.res.write(`: ${text}\n\n`);
+  }
+  async drained(): Promise<void> {
+    if (!this.open || !this.res.writableNeedDrain) return;
+    await Promise.race([once(this.res, "drain"), once(this.res, "close")]);
+  }
+  end(): void {
+    if (this.open) this.res.end();
+  }
+}
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+function json(res: ServerResponse, status: number, value: unknown, headers: Record<string, string> = {}): void {
+  const body = JSON.stringify(value === undefined ? null : value);
+  res.writeHead(status, {
+    "content-type": "application/json; charset=utf-8",
+    "content-length": Buffer.byteLength(body),
+    "cache-control": "no-store",
+    ...headers,
+  });
+  res.end(body);
+}
+/** The JSON object of a request body: empty means `{}`. */
+async function readBody(req: IncomingMessage): Promise<Record<string, unknown>> {
+  if (Number(req.headers["content-length"] ?? 0) > MAX_BODY_BYTES)
+    throw new HpiError("request_too_large", "The request body exceeds 32 MB");
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req as AsyncIterable<Buffer>) {
+    size += chunk.length;
+    if (size > MAX_BODY_BYTES) throw new HpiError("request_too_large", "The request body exceeds 32 MB");
+    chunks.push(chunk);
+  }
+  const text = Buffer.concat(chunks).toString("utf8");
+  if (!text.trim()) return {};
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    throw new HpiError("invalid_request", "The request body is not valid JSON");
+  }
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    throw new HpiError("invalid_request", "The request body must be a JSON object");
+  return value as Record<string, unknown>;
+}
 export class Server {
   readonly instanceId = randomUUID();
   readonly reconciler: Reconciler;
-  private readonly socket = new Router({
-    linger: 0,
-    mandatory: true,
-    sendTimeout: 100,
-    sendHighWaterMark: 64,
-    receiveHighWaterMark: 128,
-    maxMessageSize: MAX_QUEUE_BYTES,
-  });
-  private readonly peers = new Map<string, Peer>();
-  private queue: {
-    peer: Peer;
-    body: Buffer;
-  }[] = [];
-  private queuedBytes = 0;
-  private sending = false;
+  /** The address clients use, once the daemon listens. */
+  url = "";
+  private readonly http: HttpServer;
   private closed = false;
+  private readonly watches = new Set<Watch>();
   private readonly prompts = new Map<string, Prompt>();
   private readonly logins = new Map<
     string,
     {
-      peer: Peer;
       abort: AbortController;
       provider: string;
     }
   >();
-  private readonly timer: NodeJS.Timeout;
   private constructor(
     readonly store: Store,
     private readonly models: MutableModels,
@@ -148,19 +180,22 @@ export class Server {
       (id) => this.broadcast(id),
       (id, error) => this.endStreams(id, error),
     );
-    this.timer = setInterval(() => {
-      for (const peer of this.peers.values())
-        if (Date.now() - peer.lastSeen > 12000) this.drop(peer);
-    }, 2000);
-    this.timer.unref();
+    // A sign-in or a wait may run for minutes; Node's default limit for receiving a request would cut it.
+    this.http = createServer({ requestTimeout: 0 }, (req, res) => void this.serve(req, res));
   }
+  /**
+   * Opens the daemon: its state, then an HTTP server on `listen` (`host:port`; default `HPI_LISTEN`, then
+   * 127.0.0.1:24744). The address is written to the runtime directory for clients on this machine.
+   */
   static async open(
     stateDir: string,
     options: {
       models?: MutableModels;
+      listen?: string;
     } = {},
   ): Promise<Server> {
     await prepareRuntimeDirectory();
+    const listen = parseListen(options.listen ?? (process.env.HPI_LISTEN || DEFAULT_LISTEN));
     const store = await Store.open(stateDir);
     try {
       const credentials = await Credentials.open(join(store.stateDir, "auth"));
@@ -177,13 +212,11 @@ export class Server {
         await credentials.deviceId(),
       );
       try {
-        await server.socket.bind(endpoint());
-        await chmod(endpoint().slice(6), 0o600);
+        await server.listen(listen.host, listen.port);
       } catch (error) {
         await server.close();
         throw error;
       }
-      void server.receive();
       void server.reconciler.recover();
       return server;
     } catch (error) {
@@ -191,183 +224,215 @@ export class Server {
       throw error;
     }
   }
-  private peer(route: Buffer): Peer {
-    const key = route.toString("hex");
-    let peer = this.peers.get(key);
-    if (!peer) {
-      if (this.peers.size >= 128)
-        throw new HpiError("client_limit", "Too many connected clients");
-      peer = {
-        key,
-        route,
-        session: randomUUID(),
-        lastSeen: Date.now(),
-        abort: new AbortController(),
-        pending: new Set(),
-        subscriptions: new Map(),
-      };
-      this.peers.set(key, peer);
-    }
-    peer.lastSeen = Date.now();
-    return peer;
+  /** How many activity streams are open. */
+  get watching(): number {
+    return this.watches.size;
   }
-  private drop(peer: Peer): void {
-    if (this.peers.get(peer.key) !== peer) return;
-    this.peers.delete(peer.key);
-    peer.abort.abort();
-    peer.subscriptions.clear();
-    for (const [id, login] of this.logins)
-      if (login.peer === peer) {
-        login.abort.abort();
-        this.logins.delete(id);
-      }
-    this.queue = this.queue.filter((item) => {
-      if (item.peer !== peer) return true;
-      this.queuedBytes -= item.body.length;
-      return false;
+  private async listen(host: string, port: number): Promise<void> {
+    await new Promise<void>((done, fail) => {
+      const failed = (error: NodeJS.ErrnoException) =>
+        fail(
+          error.code === "EADDRINUSE"
+            ? new HpiError("port_in_use", `Another process already listens on ${host}:${port}`)
+            : error,
+        );
+      this.http.once("error", failed);
+      this.http.listen({ host, port }, () => {
+        this.http.off("error", failed);
+        done();
+      });
     });
+    const address = this.http.address();
+    if (!address || typeof address === "string") throw new HpiError("listen_failed", "The daemon could not listen");
+    this.url = listenUrl(host, address.port);
+    // Another live daemon process owns this runtime directory's address; do not take its clients.
+    const previous = await readFile(discoveryFile(), "utf8").then((text) => JSON.parse(text) as { pid?: unknown }, () => undefined);
+    if (typeof previous?.pid === "number" && previous.pid !== process.pid && alive(previous.pid))
+      throw new HpiError("daemon_running", `Daemon ${previous.pid} already serves this runtime directory`);
+    await atomicWrite(discoveryFile(), JSON.stringify({ url: this.url, pid: process.pid, instanceId: this.instanceId }) + "\n");
   }
-  private send(peer: Peer, frame: Outbound): void {
-    if (this.closed || this.peers.get(peer.key) !== peer) return;
-    let body: Buffer;
+  private async serve(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    res.setHeader(INSTANCE_HEADER, this.instanceId);
+    const abort = new AbortController();
+    res.once("close", () => abort.abort());
+    let stream: EventStream | undefined;
     try {
-      body = encode({ v: VERSION, instance: this.instanceId, ...frame });
-    } catch {
-      this.drop(peer);
-      return;
-    }
-    if (
-      this.queue.length >= MAX_QUEUE_ITEMS ||
-      this.queuedBytes + body.length > MAX_QUEUE_BYTES
-    ) {
-      this.drop(peer);
-      return;
-    }
-    this.queue.push({ peer, body });
-    this.queuedBytes += body.length;
-    void this.flush();
-  }
-  private async flush(): Promise<void> {
-    if (this.sending || this.closed) return;
-    this.sending = true;
-    try {
-      while (this.queue.length && !this.closed) {
-        const item = this.queue.shift()!;
-        this.queuedBytes -= item.body.length;
-        if (this.peers.get(item.peer.key) !== item.peer) continue;
-        try {
-          await this.socket.send([item.peer.route, item.body]);
-        } catch {
-          this.drop(item.peer);
-        }
+      if (this.closed) throw new HpiError("daemon_unavailable", "The daemon is shutting down");
+      const url = new URL(req.url ?? "/", "http://hpi");
+      const entry = ROUTE_BY_PATH.get(url.pathname);
+      if (!entry) throw new HpiError("route_not_found", `No route ${url.pathname}. Routes are listed in the README.`);
+      const [command, route] = entry;
+      if (req.method !== route.method) {
+        res.setHeader("allow", route.method);
+        throw new HpiError("method_not_allowed", `${url.pathname} takes ${route.method}`);
       }
-    } finally {
-      this.sending = false;
+      const instance = req.headers[INSTANCE_HEADER];
+      if (command !== "health" && typeof instance === "string" && instance !== this.instanceId)
+        throw new HpiError("daemon_restarted", "Reconnect to the current daemon instance");
+      const args: Record<string, unknown> = {};
+      for (const [name, value] of url.searchParams) {
+        if (!route.query.includes(name))
+          throw new HpiError("invalid_request", `Unsupported query parameter ${name}`);
+        const key = QUERY_ARGUMENTS[name] ?? name;
+        if (key in args) throw new HpiError("invalid_request", `Query parameter ${name} is given twice`);
+        args[key] = queryValue(name, value);
+      }
+      if (route.method === "POST")
+        for (const [key, value] of Object.entries(await readBody(req))) {
+          if (!route.body.includes(key)) throw new HpiError("invalid_request", `Unsupported field ${key}`);
+          args[key] = value;
+        }
+      if (command === "watch") return await this.watch(req, res, args, abort.signal);
+      const call: Call = {
+        signal: abort.signal,
+        begin: (loginId) => {
+          stream ??= new EventStream(res);
+          stream.send("login", { loginId });
+        },
+        event: (name, data) => stream?.send(name, data),
+      };
+      const result = await this.handle(command, args, call);
+      if (stream) {
+        stream.send("result", result);
+        stream.end();
+      } else json(res, 200, result);
+    } catch (error) {
+      const info = errorInfo(error);
+      if (stream) {
+        stream.send("error", info);
+        stream.end();
+      } else if (!res.headersSent) json(res, statusFor(info.code), { error: info });
+      else res.end();
     }
   }
   private broadcast(harness: string): void {
-    for (const peer of this.peers.values())
-      for (const [subscriptionId, watch] of peer.subscriptions)
-        if (watch.harness === harness && watch.follow && !watch.notified) {
-          watch.notified = true;
-          this.send(peer, { type: "subscription.ready", subscriptionId });
-        }
+    for (const watch of this.watches)
+      if (watch.harness === harness && watch.follow) {
+        watch.pending = true;
+        watch.wake?.();
+      }
   }
   private endStreams(harness: string, error: ErrorInfo): void {
-    for (const peer of this.peers.values())
-      for (const [subscriptionId, filter] of peer.subscriptions)
-        if (
-          filter.harness === harness &&
-          (filter.follow || error.code !== "harness_stopped")
-        ) {
-          peer.subscriptions.delete(subscriptionId);
-          this.send(peer, { type: "subscription.end", subscriptionId, error });
-        }
+    for (const watch of this.watches)
+      if (watch.harness === harness && (watch.follow || error.code !== "harness_stopped")) watch.stop?.(error);
   }
-  private async receive(): Promise<void> {
+  /** `GET /v1/watch`: activity as server-sent events, or one JSON page with `Accept: application/json`. */
+  private async watch(
+    req: IncomingMessage,
+    res: ServerResponse,
+    a: Record<string, unknown>,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const harness = this.store.resolve(textField(a.ref, "harness", 4096));
+    const tree = optionalBoolean(a.tree, "tree");
+    if (tree && a.conversationId === undefined)
+      throw new HpiError("invalid_request", "Tree watching requires a conversation");
+    const follow = a.follow === undefined ? true : optionalBoolean(a.follow, "follow");
+    const accept = String(req.headers.accept ?? "");
+    const page = accept.includes("application/json") && !accept.includes("text/event-stream");
+    if (page && follow)
+      throw new HpiError("invalid_request", "A JSON page needs follow=false; follow with Accept: text/event-stream");
+    if (follow) this.reconciler.runtime(harness);
+    const conversationId = a.conversationId === undefined ? undefined : idField(a.conversationId);
+    // A reconnecting event stream resumes right after the last activity it received.
+    const resume = req.headers["last-event-id"];
+    const from = typeof resume === "string" && resume ? resume : a.from === undefined ? "now" : a.from;
+    if (typeof from !== "string") throw new HpiError("invalid_request", "Invalid activity start position");
+    const watch: Watch = await this.reconciler.read(harness, async (runtime) => {
+      const rules = await visibility(runtime.storage, conversationId, tree);
+      const high = this.store.history.meta(harness).high;
+      const after =
+        from === "start"
+          ? ZERO
+          : from === "now"
+            ? boundary(high)
+            : this.store.history.decode(harness, conversationId, from, tree);
+      if (from !== "now" && from !== "start" && !visible(this.store.history.item(harness, after)!, rules))
+        throw new HpiError("invalid_cursor", "Activity cursor is not visible in this conversation");
+      if (follow) this.reconciler.runtime(harness);
+      return { harness, conversationId, tree, after, high, follow, rules, pending: false };
+    });
+    const read = () =>
+      this.reconciler.read(watch.harness, async (runtime) => {
+        // Ownership is persisted independently of task liveness. Refresh before every
+        // page so even children created and finished between reads are included.
+        if (watch.tree) watch.rules = await visibility(runtime.storage, watch.conversationId, true);
+        return historyPage(
+          runtime.storage,
+          this.store.history,
+          watch.harness,
+          watch.conversationId,
+          watch.rules,
+          watch.after,
+          watch.high,
+          watch.tree,
+        );
+      });
+    if (page) {
+      const result = await read();
+      const cursor = result.items.at(-1)?.cursor ?? (from !== "now" && from !== "start" ? from : undefined);
+      json(res, 200, { items: result.items, ...(cursor ? { cursor } : {}), done: result.exhausted });
+      return;
+    }
+    const stream = new EventStream(res);
+    let ended = false;
+    const stop = (error?: ErrorInfo) => {
+      if (ended) return;
+      ended = true;
+      stream.send("end", error ? { error } : {});
+      stream.end();
+      watch.wake?.();
+    };
+    watch.stop = stop;
+    const wake = () => watch.wake?.();
+    signal.addEventListener("abort", wake, { once: true });
+    this.watches.add(watch);
+    const keepalive = setInterval(() => stream.comment("keepalive"), KEEPALIVE_MS);
+    keepalive.unref();
     try {
-      for await (const frames of this.socket) {
-        const route = frames[0];
-        const body = frames[1];
-        if (!route || !body) continue;
-        let peer: Peer;
-        try {
-          peer = this.peer(route);
-        } catch {
-          continue;
+      while (!ended && !signal.aborted) {
+        watch.pending = false;
+        const result = await read();
+        watch.after = result.after;
+        for (const item of result.items) {
+          if (ended || signal.aborted) break;
+          if (!stream.send("activity", item, item.cursor)) await stream.drained();
         }
-        let request: Request;
-        try {
-          request = parseRequest(body);
-        } catch (error) {
-          this.send(peer, {
-            type: "response",
-            id: "",
-            error: errorInfo(error),
+        if (!result.exhausted) continue;
+        if (!watch.follow) {
+          stop();
+          break;
+        }
+        watch.after = boundary(watch.high);
+        watch.high = this.store.history.meta(watch.harness).high;
+        if (watch.high > watch.after[0]) continue;
+        if (!watch.pending && !ended && !signal.aborted)
+          await new Promise<void>((done) => {
+            watch.wake = done;
           });
-          continue;
-        }
-        if (
-          request.command !== "health" &&
-          request.instance !== this.instanceId
-        ) {
-          this.send(peer, {
-            type: "response",
-            id: request.id,
-            error: {
-              code: "daemon_restarted",
-              message: "Reconnect to the current daemon instance",
-            },
-          });
-          continue;
-        }
-        if (peer.pending.size >= 128 || peer.pending.has(request.id)) {
-          this.send(peer, {
-            type: "response",
-            id: request.id,
-            error: {
-              code: "request_limit",
-              message: "Request is duplicate or exceeds client limits",
-            },
-          });
-          continue;
-        }
-        peer.pending.add(request.id);
-        void this.handle(peer, request)
-          .then(
-            (result) =>
-              this.send(peer, { type: "response", id: request.id, result }),
-            (error) =>
-              this.send(peer, {
-                type: "response",
-                id: request.id,
-                error: errorInfo(error),
-              }),
-          )
-          .finally(() => peer.pending.delete(request.id));
+        watch.wake = undefined;
       }
     } catch (error) {
-      if (!this.closed) {
-        process.stderr.write(
-          JSON.stringify({ error: errorInfo(error) }) + "\n",
-        );
-        process.exitCode = 1;
-        await this.close();
-      }
+      stop(errorInfo(error));
+    } finally {
+      clearInterval(keepalive);
+      signal.removeEventListener("abort", wake);
+      this.watches.delete(watch);
+      stream.end();
     }
   }
   private async login(
-    peer: Peer,
-    request: Request,
+    call: Call,
+    a: Record<string, unknown>,
   ): Promise<{
     provider: string;
     type: string;
   }> {
     const ref = accountRef(
-      textField(request.args.provider, "provider", 128),
-      request.args.account === undefined
+      textField(a.provider, "provider", 128),
+      a.account === undefined
         ? undefined
-        : textField(request.args.account, "account", 64),
+        : textField(a.account, "account", 64),
     );
     const provider = ref.id;
     if (this.logins.size >= 16)
@@ -394,9 +459,13 @@ export class Server {
     }
     if (!registered)
       throw new HpiError("provider_not_found", "Provider is not supported");
+    const loginId = randomUUID();
     const abort = new AbortController();
-    this.logins.set(request.id, { peer, abort, provider });
-    const prompt = this.relay(peer, request.id, abort.signal);
+    const cancel = () => abort.abort();
+    call.signal.addEventListener("abort", cancel, { once: true });
+    this.logins.set(loginId, { abort, provider });
+    call.begin(loginId);
+    const prompt = this.relay(call, loginId, abort.signal);
     try {
       const choices: ("api_key" | "oauth")[] = [];
       if (registered.auth.apiKey?.login) choices.push("api_key");
@@ -428,8 +497,7 @@ export class Server {
         {
           signal: abort.signal,
           prompt,
-          notify: (event) =>
-            this.send(peer, { type: "auth.event", id: request.id, event }),
+          notify: (event) => call.event("auth", event),
         },
         { getDeviceId: () => this.deviceId, agentName: "Headless Pi" },
       );
@@ -450,7 +518,8 @@ export class Server {
       );
     } finally {
       abort.abort();
-      this.logins.delete(request.id);
+      call.signal.removeEventListener("abort", cancel);
+      this.logins.delete(loginId);
       if (
         created &&
         !(await this.credentials.read(provider).catch(() => true))
@@ -458,9 +527,9 @@ export class Server {
         this.models.deleteProvider(provider);
     }
   }
-  /** Prompts the client that sent request `id`, and waits for its answer, until `abort` or 5 minutes pass. */
+  /** Prompts the caller of sign-in `id` on its event stream, and waits for its answer, until `abort` or 5 minutes pass. */
   private relay(
-    peer: Peer,
+    call: Call,
     id: string,
     abort: AbortSignal,
   ): (prompt: import("../types.js").AuthPrompt) => Promise<string> {
@@ -471,7 +540,7 @@ export class Server {
         throw new HpiError("auth_cancelled", "Authentication cancelled");
       return new Promise<string>((resolve, reject) => {
         const cancel = () => {
-          this.send(peer, { type: "auth.prompt.cancel", id, promptId });
+          call.event("prompt.cancel", { promptId });
           finish(new HpiError("auth_cancelled", "Authentication cancelled"));
         };
         const finish = (error?: unknown, answer?: string) => {
@@ -487,14 +556,13 @@ export class Server {
           300000,
         );
         this.prompts.set(promptId, {
-          peer,
           login: id,
           resolve: (answer) => finish(undefined, answer),
           reject: (error) => finish(error),
         });
         signal?.addEventListener("abort", cancel, { once: true });
         abort.addEventListener("abort", cancel, { once: true });
-        this.send(peer, { type: "auth.prompt", id, promptId, prompt: wire });
+        call.event("prompt", { promptId, prompt: wire });
       });
     };
   }
@@ -524,8 +592,7 @@ export class Server {
   }
   /** Runs an `mcp.*` command that may prompt the client, like `auth.login`. */
   private async mcpInteractive<T>(
-    peer: Peer,
-    request: Request,
+    call: Call,
     key: string,
     run: (ui: SignInUi) => Promise<T>,
   ): Promise<T> {
@@ -534,32 +601,33 @@ export class Server {
     for (const login of this.logins.values())
       if (login.provider === key)
         throw new HpiError("auth_in_progress", "Another sign-in to this server is in progress");
+    const loginId = randomUUID();
     const abort = new AbortController();
-    this.logins.set(request.id, { peer, abort, provider: key });
+    const cancel = () => abort.abort();
+    call.signal.addEventListener("abort", cancel, { once: true });
+    this.logins.set(loginId, { abort, provider: key });
+    call.begin(loginId);
     try {
       return await run({
-        prompt: this.relay(peer, request.id, abort.signal),
-        notify: (event) => this.send(peer, { type: "auth.event", id: request.id, event }),
+        prompt: this.relay(call, loginId, abort.signal),
+        notify: (event) => call.event("auth", event),
         signal: abort.signal,
       });
     } finally {
       abort.abort();
-      this.logins.delete(request.id);
+      call.signal.removeEventListener("abort", cancel);
+      this.logins.delete(loginId);
     }
   }
-  private async handle(peer: Peer, request: Request): Promise<unknown> {
-    const a = request.args;
-    for (const key of Object.keys(a))
-      if (!allowed[request.command].includes(key))
-        throw new HpiError("invalid_request", `Unsupported argument ${key}`);
-    const ref = () => textField(a.ref, "harness reference", 4096);
-    switch (request.command) {
+  private async handle(command: Command, a: Record<string, unknown>, call: Call): Promise<unknown> {
+    const ref = () => textField(a.ref, "harness", 4096);
+    switch (command) {
       case "health":
         return {
           stateDir: this.store.stateDir,
           pid: process.pid,
           instanceId: this.instanceId,
-          clientSessionId: peer.session,
+          url: this.url,
           recovering: this.reconciler.recovering,
           errors: this.reconciler
             .list()
@@ -569,14 +637,19 @@ export class Server {
       case "harness.list":
         return this.reconciler.list();
       case "harness.start": {
-        const baseDir = textField(a.baseDir, "caller directory", 4096);
-        if (!isAbsolute(baseDir))
-          throw new HpiError(
-            "invalid_request",
-            "Caller directory must be absolute",
-          );
+        const baseDir = a.baseDir === undefined ? undefined : textField(a.baseDir, "baseDir", 4096);
+        if (baseDir !== undefined && !isAbsolute(baseDir))
+          throw new HpiError("invalid_request", "baseDir must be an absolute path");
+        const target = textField(a.ref, "ref", 4096);
+        if (baseDir === undefined && !isAbsolute(target) && target !== "~" && !target.startsWith("~/")) {
+          try {
+            this.store.resolve(target);
+          } catch {
+            throw new HpiError("invalid_request", "A relative path needs baseDir, the directory it is relative to");
+          }
+        }
         const id = await this.store.start(
-          ref(),
+          target,
           a.name === undefined ? undefined : textField(a.name, "name", 128),
           baseDir,
         );
@@ -586,7 +659,7 @@ export class Server {
       case "harness.destroy": {
         const id = this.store.resolve(ref());
         const desired =
-          request.command === "harness.stop" ? "stopped" : "absent";
+          command === "harness.stop" ? "stopped" : "absent";
         this.store.desire(id, desired);
         return this.reconciler.converge(id, desired);
       }
@@ -638,12 +711,12 @@ export class Server {
           idField(a.conversationId),
           textField(a.message, "message", 1048576),
           {
-            requestId: textField(a.requestId, "requestId", 256),
+            requestId: a.requestId === undefined ? randomUUID() : textField(a.requestId, "requestId", 256),
             whenBusy: whenBusy as "follow-up" | "steer" | "reject",
             whenIdle: whenIdle as "run" | "append" | "reject",
             wait: optionalBoolean(a.wait, "wait"),
           },
-          peer.abort.signal,
+          call.signal,
         );
       }
       case "compact":
@@ -655,7 +728,7 @@ export class Server {
               ? undefined
               : textField(a.instructions, "instructions"),
             optionalBoolean(a.wait, "wait"),
-            peer.abort.signal,
+            call.signal,
           );
       case "abort":
         return this.reconciler
@@ -664,140 +737,11 @@ export class Server {
             idField(a.conversationId),
             optionalBoolean(a.background, "background"),
           );
-      case "watch": {
-        const harness = this.store.resolve(ref());
-        const tree = optionalBoolean(a.tree, "tree");
-        if (tree && a.conversationId === undefined)
-          throw new HpiError(
-            "invalid_request",
-            "Tree watching requires a conversationId",
-          );
-        const follow =
-          a.follow === undefined ? true : optionalBoolean(a.follow, "follow");
-        if (follow) this.reconciler.runtime(harness);
-        const conversationId =
-          a.conversationId === undefined
-            ? undefined
-            : idField(a.conversationId);
-        const from = a.from === undefined ? "now" : a.from;
-        if (typeof from !== "string")
-          throw new HpiError(
-            "invalid_request",
-            "Invalid activity start position",
-          );
-        const subscriptionId = textField(
-          a.subscriptionId,
-          "subscriptionId",
-          128,
-        );
-        await this.reconciler.read(harness, async (runtime) => {
-          const rules = await visibility(runtime.storage, conversationId, tree);
-          const high = this.store.history.meta(harness).high;
-          const after =
-            from === "start"
-              ? ZERO
-              : from === "now"
-                ? boundary(high)
-                : this.store.history.decode(harness, conversationId, from, tree);
-          if (
-            from !== "now" &&
-            from !== "start" &&
-            !visible(this.store.history.item(harness, after)!, rules)
-          )
-            throw new HpiError(
-              "invalid_cursor",
-              "Activity cursor is not visible in this conversation",
-            );
-          if (follow) this.reconciler.runtime(harness);
-          if (
-            peer.subscriptions.size >= 128 ||
-            peer.subscriptions.has(subscriptionId)
-          )
-            throw new HpiError(
-              "subscription_limit",
-              "Subscription already exists or exceeds client limits",
-            );
-          if (peer.abort.signal.aborted)
-            throw new HpiError("client_closed", "Client disconnected");
-          peer.subscriptions.set(subscriptionId, {
-            harness,
-            conversationId,
-            tree,
-            after,
-            high,
-            follow,
-            reading: false,
-            notified: false,
-            rules,
-          });
-        });
-        return { subscriptionId };
-      }
-      case "watch.next": {
-        const subscriptionId = textField(
-          a.subscriptionId,
-          "subscriptionId",
-          128,
-        );
-        const watch = peer.subscriptions.get(subscriptionId);
-        if (!watch)
-          throw new HpiError(
-            "subscription_not_found",
-            "Activity subscription is closed",
-          );
-        if (watch.reading)
-          throw new HpiError(
-            "subscription_in_use",
-            "An activity page is already pending",
-          );
-        watch.reading = true;
-        watch.notified = false;
-        try {
-          const page = await this.reconciler.read(watch.harness, async (runtime) => {
-            // Ownership is persisted independently of task liveness. Refresh before every
-            // page so even children created and finished between reads are included.
-            if (watch.tree)
-              watch.rules = await visibility(runtime.storage, watch.conversationId, true);
-            return historyPage(
-              runtime.storage,
-              this.store.history,
-              watch.harness,
-              watch.conversationId,
-              watch.rules,
-              watch.after,
-              watch.high,
-              watch.tree,
-            );
-          });
-          watch.after = page.after;
-          const done = page.exhausted && !watch.follow;
-          if (done) peer.subscriptions.delete(subscriptionId);
-          else if (page.exhausted) {
-            watch.after = boundary(watch.high);
-            watch.high = this.store.history.meta(watch.harness).high;
-            if (watch.high > watch.after[0] && !watch.notified) {
-              watch.notified = true;
-              this.send(peer, { type: "subscription.ready", subscriptionId });
-            }
-          }
-          return { items: page.items, done };
-        } finally {
-          watch.reading = false;
-        }
-      }
-      case "unwatch": {
-        if (optionalBoolean(a.all, "all")) peer.subscriptions.clear();
-        else
-          peer.subscriptions.delete(
-            textField(a.subscriptionId, "subscriptionId", 128),
-          );
-        return { unsubscribed: true };
-      }
       case "auth.login":
-        return this.login(peer, request);
+        return this.login(call, a);
       case "auth.answer": {
         const prompt = this.prompts.get(textField(a.promptId, "promptId", 128));
-        if (!prompt || prompt.peer !== peer)
+        if (!prompt || prompt.login !== textField(a.loginId, "loginId", 128))
           throw new HpiError(
             "auth_prompt_not_found",
             "Authentication prompt is no longer active",
@@ -811,8 +755,7 @@ export class Server {
         return { accepted: true };
       }
       case "auth.cancel": {
-        const login = this.logins.get(textField(a.loginId, "loginId", 128));
-        if (login?.peer === peer) login.abort.abort();
+        this.logins.get(textField(a.loginId, "loginId", 128))?.abort.abort();
         return { cancelled: true };
       }
       case "auth.list":
@@ -841,7 +784,7 @@ export class Server {
           throw new HpiError("invalid_request", "login must be true or false");
         if (a.device !== undefined && typeof a.device !== "boolean")
           throw new HpiError("invalid_request", "device must be true or false");
-        return this.mcpInteractive(peer, request, `mcp:${workspace}:${name}`, (ui) =>
+        return this.mcpInteractive(call, `mcp:${workspace}:${name}`, (ui) =>
           addServer(workspace, name, a.server, ui, this.mcpHosts(workspace), {
             login: a.login as boolean | undefined,
             device: a.device as boolean | undefined,
@@ -853,7 +796,7 @@ export class Server {
         const name = textField(a.name, "name", 64);
         if (a.device !== undefined && typeof a.device !== "boolean")
           throw new HpiError("invalid_request", "device must be true or false");
-        return this.mcpInteractive(peer, request, `mcp:${workspace}:${name}`, (ui) =>
+        return this.mcpInteractive(call, `mcp:${workspace}:${name}`, (ui) =>
           loginServer(workspace, name, ui, this.mcpHosts(workspace), { device: a.device as boolean | undefined }),
         );
       }
@@ -883,7 +826,7 @@ export class Server {
         // One provider with broken ambient configuration must not hide every other provider's models.
         const available = await Promise.allSettled(
           providers.map((provider) =>
-            this.models.getAvailable(provider, { signal: peer.abort.signal }),
+            this.models.getAvailable(provider, { signal: call.signal }),
           ),
         );
         return available.flatMap((result) =>
@@ -906,9 +849,16 @@ export class Server {
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
-    clearInterval(this.timer);
-    for (const peer of this.peers.values()) this.drop(peer);
-    this.socket.close();
+    // Open streams just close: a client checks whether the daemon is the same instance, and resumes or fails.
+    for (const login of this.logins.values()) login.abort.abort();
+    // Leave the address file to a daemon that replaced this one.
+    const written = await readFile(discoveryFile(), "utf8").catch(() => "");
+    if (written.includes(this.instanceId)) await rm(discoveryFile(), { force: true });
+    await new Promise<void>((done) => {
+      if (!this.http.listening) return done();
+      this.http.close(() => done());
+      this.http.closeAllConnections();
+    });
     await this.reconciler.close();
     await this.store.close();
   }

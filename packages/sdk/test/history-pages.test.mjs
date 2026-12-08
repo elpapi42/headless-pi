@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ActivityStore, ZERO } from "../dist/daemon/activity-store.js";
 import { historyPage, visibility } from "../dist/daemon/history.js";
-import { MAX_FRAME_BYTES } from "../dist/protocol.js";
+import { MAX_EVENT_BYTES } from "../dist/protocol.js";
 
 test("tree history follows persisted ownership, preserves source IDs, and scopes cursors", async () => {
   const directory = await mkdtemp(join(tmpdir(), "hpi-tree-pages-"));
@@ -153,7 +153,7 @@ test("history bounds payload pages, resumes within an entry, rejects oversized a
           type: "error",
           conversationId: 4,
           code: "test",
-          message: "x".repeat(MAX_FRAME_BYTES),
+          message: "x".repeat(MAX_EVENT_BYTES),
         },
       },
     ]);

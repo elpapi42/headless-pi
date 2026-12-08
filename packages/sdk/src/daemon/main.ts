@@ -7,11 +7,13 @@ try {
   const { values } = parseArgs({
     options: {
       "state-dir": { type: "string" },
+      listen: { type: "string" },
       "lock-held": { type: "boolean" },
     },
     strict: true,
   });
   const stateDir = textField(values["state-dir"], "state-dir", 4096);
+  const listen = values.listen === undefined ? undefined : textField(values.listen, "listen", 300);
   if (process.platform !== "linux" || !process.execve)
     throw new HpiError(
       "unsupported_platform",
@@ -36,6 +38,7 @@ try {
         "--lock-held",
         "--state-dir",
         stateDir,
+        ...(listen === undefined ? [] : ["--listen", listen]),
       ],
       process.env,
     );
@@ -43,7 +46,7 @@ try {
     process.umask(0o077);
     const { Server } = await import("./server.js");
     const { settledWrites } = await import("./builtins/mcp/config.js");
-    const server = await Server.open(stateDir);
+    const server = await Server.open(stateDir, listen === undefined ? {} : { listen });
     let closing = false;
     const stop = () => {
       if (closing) return;

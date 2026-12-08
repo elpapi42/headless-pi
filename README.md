@@ -1,6 +1,6 @@
 # Headless Pi
 
-Headless Pi hosts persistent Pi Durable harnesses in one local daemon. Independent clients use the TypeScript SDK through ZeroMQ IPC. The `hpi` CLI uses the same public SDK.
+Headless Pi hosts persistent Pi Durable harnesses in one daemon, which serves an [HTTP API](HTTP.md) (JSON, with server-sent events for streams). Independent clients use the TypeScript SDK, or the API directly. The `hpi` CLI uses the same public SDK.
 
 Each harness has a six-character ID, a working directory, native SQLite storage, and multiple conversations. LMDB stores desired harness configuration, activity indexes, and supplemental activity payloads. The daemon restores running harnesses after a restart and leaves stopped harnesses stopped.
 
@@ -9,7 +9,7 @@ Each harness has a six-character ID, a working directory, native SQLite storage,
 - Linux with a systemd user manager and `loginctl`.
 - Node.js 22.19 or later and npm. Node remains required after installation.
 - util-linux `/usr/bin/flock` for exclusive daemon ownership and serialized service setup.
-- Native LMDB and ZeroMQ support for the target platform. The package checks use Linux x64 prebuilt dependencies.
+- Native LMDB support for the target platform. The package checks use Linux x64 prebuilt dependencies.
 
 `hpi daemon start` writes a persistent user unit and enables user lingering when needed. The host must permit lingering for boot before login. Installation, SDK imports, and `connect()` do not start a service.
 
@@ -23,7 +23,7 @@ npm test
 npm run test:packages
 ```
 
-`npm test` includes real native storage, ZeroMQ, and terminal tests. The terminal test uses Python 3's standard library to create a PTY. The systemd test creates and removes a uniquely named transient user service. It does not replace `hpi.service`. The package test needs network access to install dependencies into temporary, independent projects.
+`npm test` includes real native storage, HTTP, and terminal tests. Its daemons listen on free ports (`HPI_LISTEN=127.0.0.1:0`). The terminal test uses Python 3's standard library to create a PTY. The systemd test creates and removes a uniquely named transient user service. It does not replace `hpi.service`. The package test needs network access to install dependencies into temporary, independent projects.
 
 The workspace has two independently packed npm packages, and the Worker that publishes Headless Pi's OAuth client documents:
 
@@ -81,7 +81,19 @@ hpi mcp login tracker / logout tracker / remove tracker / reconnect
 
 `add` saves the server in `.hpi/mcp.json`, then asks it what it needs: OAuth sign-in (with a client registered dynamically, a client ID metadata document, or an app you register), a key (it asks for the header and the key), or nothing. The daemon writes the file and reloads the workspace's running harnesses, so a new server's tools appear in their conversations without a restart. Secrets stay in the file (mode 0600) and never appear in output.
 
-See the [CLI reference](packages/cli/README.md), [SDK API and examples](packages/sdk/README.md), and [full specification](vision.md).
+## HTTP API
+
+The daemon listens on `127.0.0.1:24744` by default (`hpi daemon start --listen <host:port>`). Each route is a CLI command, with its targets in the query:
+
+```bash
+curl -s http://127.0.0.1:24744/v1/harness/list
+curl -s -X POST 'http://127.0.0.1:24744/v1/send?harness=worker&conversation=2' -d '{"message":"Continue"}'
+curl -sN 'http://127.0.0.1:24744/v1/watch?harness=worker&from=start'
+```
+
+Clients on the daemon's machine find it from the address it writes to `$XDG_RUNTIME_DIR/hpi/daemon.json`. Clients elsewhere set `HPI_URL`, or pass `--url` to the CLI or `url` to `connect()`. There is no authentication yet: whoever reaches the port has full control. Paths in requests (harness directories, workspaces) are paths on the daemon's machine, and browser sign-ins listen on the daemon's loopback, so a sign-in from another machine pastes the callback address. See the [HTTP API reference](HTTP.md).
+
+See the [CLI reference](packages/cli/README.md), [SDK API and examples](packages/sdk/README.md), [HTTP API](HTTP.md), and [full specification](vision.md).
 
 ## Extensions and activity
 
@@ -132,7 +144,7 @@ hpi conversation configure -h worker -c 2 --inherit-extensions
 
 Both add/remove flags are repeatable. Each update replaces the previous policy. Configuration requires a running harness and supports existing target inference and `--json`. See the [SDK extension selection contract](packages/sdk/README.md#extension-selection).
 
-Watch emits complete committed `thinking`, `assistant_message`, `user_message`, `image`, `tool_call`, `tool_result`, and `error` objects. Each activity includes an opaque cursor. The default watches new activity. `hpi watch --from start` replays retained history and follows new activity. `--from <cursor>` resumes after a processed activity. `--no-follow` reads a finite snapshot, including stopped harnesses. `--json` emits JSONL. Readers pull bounded pages. Transport loss ends the stream explicitly; clients can resume with their last cursor. There is no token feed.
+Watch emits complete committed `thinking`, `assistant_message`, `user_message`, `image`, `tool_call`, `tool_result`, and `error` objects. Each activity includes an opaque cursor. The default watches new activity. `hpi watch --from start` replays retained history and follows new activity. `--from <cursor>` resumes after a processed activity. `--no-follow` reads a finite snapshot, including stopped harnesses. `--json` emits JSONL. The daemon streams activity only as fast as the reader takes it. After a dropped connection, the SDK resumes after the last activity while the daemon is the same instance; otherwise the stream ends with an error, and clients resume with their last cursor. There is no token feed.
 
 `hpi watch -h worker -c 42 --tree` includes the root and its whole ownership tree, including new background descendants. The SDK equivalent is `client.watch("worker", { conversationId: 42, tree: true })`. Activity keeps its source conversation ID. Tree mode requires a root and uses its own scoped cursors; existing watch modes remain unchanged. Conversation listings expose native ownership separately from fork ancestry.
 
@@ -140,7 +152,7 @@ Durable SQLite holds transcript content. LMDB indexes native entry references an
 
 ## Storage and service operations
 
-The default state directory is `~/.hpi`. Only `startDaemon({ stateDir })` or `hpi daemon start --state-dir PATH` selects another location. The saved unit preserves that location. Clients find one fixed endpoint at `$XDG_RUNTIME_DIR/hpi/daemon.sock`, with a private per-user temporary directory fallback.
+The default state directory is `~/.hpi`. Only `startDaemon({ stateDir })` or `hpi daemon start --state-dir PATH` selects another location. The saved unit preserves that location and the listen address. Local clients find the daemon's address in `$XDG_RUNTIME_DIR/hpi/daemon.json`, with a private per-user temporary directory fallback.
 
 LMDB has root `schemaVersion: 1` and a named `harnesses` database. Activity uses four separate named databases: `activity`, `activityConversations`, `activityMeta`, and `activityEntries`. Each harness registry key maps to `{ cwd, name?, desired }`, where desired is `running`, `stopped`, or `absent`. Observed state and errors stay in memory. Native storage lives at `harnesses/<id>/session.sqlite`. Credentials live in private files under `auth/`.
 

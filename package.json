@@ -9,9 +9,9 @@
   ],
   "scripts": {
     "build": "npm run build -w @elpapi42/headless-pi-sdk && npm run build -w @elpapi42/headless-pi-cli",
-    "test": "npm run build && node --test --test-concurrency=4 packages/sdk/test/*.test.mjs packages/cli/test/*.test.mjs packages/oauth/test/*.test.mjs test/integration/*.test.mjs",
+    "test": "npm run build && HPI_LISTEN=127.0.0.1:0 node --test --test-concurrency=4 packages/sdk/test/*.test.mjs packages/cli/test/*.test.mjs packages/oauth/test/*.test.mjs test/integration/*.test.mjs",
     "check": "npm run build",
-    "test:packages": "npm run build && node test/package-smoke.mjs"
+    "test:packages": "npm run build && HPI_LISTEN=127.0.0.1:0 node test/package-smoke.mjs"
   },
   "devDependencies": {
     "@types/node": "^26.0.0",

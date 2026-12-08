@@ -13,7 +13,7 @@ import { connect } from "../../packages/sdk/dist/index.js";
 const execute = promisify(execFile);
 const cli = new URL("../../packages/cli/dist/main.js", import.meta.url).pathname;
 
-test("SDK and contextual CLI select conversation extensions through ZeroMQ and reject unsupported policies atomically", {timeout: 30000}, async () => {
+test("SDK and contextual CLI select conversation extensions over HTTP and reject unsupported policies atomically", {timeout: 30000}, async () => {
   const directory = await mkdtemp(join(tmpdir(), "hpi-selection-cli-"));
   const previous = process.env.XDG_RUNTIME_DIR;
   process.env.XDG_RUNTIME_DIR = join(directory, "run");

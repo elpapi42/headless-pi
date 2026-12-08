@@ -352,7 +352,7 @@ test(
 );
 
 test(
-  "concurrent watch admission respects limits, lifecycle races reject following stopped harnesses, and destroy ends snapshots",
+  "lifecycle races reject following stopped harnesses, and destroy ends following streams",
   { timeout: 10000 },
   async () => {
     const directory = await mkdtemp(join(tmpdir(), "hpi-watch-admission-"));
@@ -367,17 +367,6 @@ test(
       });
       client = await connect();
       const harness = await client.harnesses.start(project);
-      for (let i = 0; i < 127; i++) await client.watch(harness.id);
-      const admission = await Promise.allSettled([
-        client.watch(harness.id),
-        client.watch(harness.id),
-      ]);
-      assert.equal(admission.filter((r) => r.status === "fulfilled").length, 1);
-      assert.equal(
-        admission.find((r) => r.status === "rejected").reason.code,
-        "subscription_limit",
-      );
-      for (const stream of [...client.streams.values()]) await stream.close();
       const original = server.reconciler.read.bind(server.reconciler);
       let entered;
       const started = new Promise((resolve) => (entered = resolve));
@@ -397,13 +386,14 @@ test(
       release();
       await rejected;
       server.reconciler.read = original;
-      const finite = await client.watch(harness.id, {
-        from: "start",
-        follow: false,
-      });
+      // The daemon pushes a snapshot at once; a following stream is what destruction ends.
+      await client.harnesses.start(harness.id);
+      const following = await client.watch(harness.id, { from: "start" });
       await client.harnesses.destroy(harness.id);
       await assert.rejects(
-        finite[Symbol.asyncIterator]().next(),
+        (async () => {
+          for await (const _ of following);
+        })(),
         (e) => e.code === "harness_destroyed",
       );
     } finally {

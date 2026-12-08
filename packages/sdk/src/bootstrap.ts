@@ -12,8 +12,9 @@ import {
   prepareRuntimeDirectory,
   runtimeDirectory,
   unitPath,
+  parseListen,
 } from "./paths.js";
-import { HpiError } from "./protocol.js";
+import { DEFAULT_LISTEN, HpiError } from "./protocol.js";
 import type { DaemonInfo } from "./types.js";
 const execute = promisify(execFile);
 const marker = "# Managed by Headless Pi v1\n";
@@ -37,17 +38,19 @@ export function renderUnit(
   stateDir: string,
   node = process.execPath,
   daemon = fileURLToPath(new URL("./daemon/main.js", import.meta.url)),
+  listen = DEFAULT_LISTEN,
 ): string {
-  return `${marker}# StateDir: ${Buffer.from(stateDir).toString("base64url")}\n[Unit]\nDescription=Headless Pi daemon\n\n[Service]\nType=exec\nExecStart=${unitQuote(node)} ${unitQuote(daemon)} --state-dir ${unitQuote(stateDir)}\nEnvironment=${unitQuote("XDG_RUNTIME_DIR=" + dirname(runtimeDirectory()))}\nRestart=always\nRestartSec=3s\nKillMode=control-group\nUMask=0077\n\n[Install]\nWantedBy=default.target\n`;
+  return `${marker}# StateDir: ${Buffer.from(stateDir).toString("base64url")}\n# Listen: ${listen}\n[Unit]\nDescription=Headless Pi daemon\n\n[Service]\nType=exec\nExecStart=${unitQuote(node)} ${unitQuote(daemon)} --state-dir ${unitQuote(stateDir)} --listen ${unitQuote(listen)}\nEnvironment=${unitQuote("XDG_RUNTIME_DIR=" + dirname(runtimeDirectory()))}\nRestart=always\nRestartSec=3s\nKillMode=control-group\nUMask=0077\n\n[Install]\nWantedBy=default.target\n`;
 }
 async function probe(): Promise<DaemonInfo | undefined> {
-  const client = new Connection(700);
+  // Daemon control always means this machine's daemon, never one that HPI_URL names.
+  const client = new Connection(700, { local: true });
   try {
     return await client.open();
   } catch (error) {
     if (
       error instanceof HpiError &&
-      ["protocol_mismatch", "ipc_path_too_long"].includes(error.code)
+      error.code === "protocol_mismatch"
     )
       throw error;
     return;
@@ -81,6 +84,8 @@ async function command(
 export async function startDaemon(
   options: {
     stateDir?: string;
+    /** `host:port` to listen on, saved in the service configuration (first default: 127.0.0.1:24744). */
+    listen?: string;
     timeoutMs?: number;
   } = {},
 ): Promise<DaemonInfo> {
@@ -98,10 +103,10 @@ export async function restartDaemon(
 }
 async function bootstrap<T>(
   action: "start" | "stop" | "restart",
-  options: { stateDir?: string; timeoutMs?: number },
+  options: { stateDir?: string; listen?: string; timeoutMs?: number },
 ): Promise<T> {
   for (const key of Object.keys(options))
-    if (key !== "timeoutMs" && !(action === "start" && key === "stateDir"))
+    if (key !== "timeoutMs" && !(action === "start" && (key === "stateDir" || key === "listen")))
       throw new HpiError(
         "invalid_argument", `Unsupported daemon ${action} option ${key}`,
       );
@@ -268,6 +273,7 @@ async function waitForDaemon(
           );
         return {
           stateDir: info.stateDir, pid: info.pid, instanceId: info.instanceId,
+          ...(info.url ? { url: info.url } : {}),
           recovering: false, errors: [],
         };
       }
@@ -335,6 +341,7 @@ export async function controlDaemon(
 export async function configureDaemon(
   options: {
     stateDir?: string;
+    listen?: string;
     timeoutMs?: number;
   } = {},
 ): Promise<DaemonInfo> {
@@ -360,7 +367,10 @@ export async function configureDaemon(
       "Another state directory is already served by this user's daemon",
       { running: running.stateDir, requested: stateDir },
     );
-  const content = renderUnit(stateDir);
+  const savedListen = previous?.match(/^# Listen: (\S+)$/m)?.[1];
+  const listen = options.listen ?? savedListen ?? DEFAULT_LISTEN;
+  parseListen(listen);
+  const content = renderUnit(stateDir, undefined, undefined, listen);
   const changed = previous !== content;
   if (changed) {
     // Keep an interrupted apply distinguishable from a ready configuration on the next SDK call.

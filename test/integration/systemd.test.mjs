@@ -73,6 +73,7 @@ test(
           "--property=RestartSec=300ms",
           "--property=KillMode=control-group",
           `--setenv=XDG_RUNTIME_DIR=${process.env.XDG_RUNTIME_DIR}`,
+          "--setenv=HPI_LISTEN=127.0.0.1:0",
           "/usr/bin/flock",
           "--exclusive",
           "--nonblock",

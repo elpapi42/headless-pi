@@ -55,18 +55,16 @@ test(
         model: "faux/faux-1",
       });
       impatient = await connect({ timeoutMs: 80 });
-      const send = server.send.bind(server);
-      let dropped = false;
-      server.send = (peer, frame) => {
-        if (
-          !dropped &&
-          frame.type === "response" &&
-          frame.result?.requestId === "uncertain-1"
-        ) {
-          dropped = true;
-          return;
+      // The daemon accepts the message but answers too late for the impatient client.
+      const handle = server.handle.bind(server);
+      let delayed = false;
+      server.handle = async (command, args, call) => {
+        const result = await handle(command, args, call);
+        if (!delayed && command === "send" && args.requestId === "uncertain-1") {
+          delayed = true;
+          await new Promise((resolve) => setTimeout(resolve, 400));
         }
-        send(peer, frame);
+        return result;
       };
       await assert.rejects(
         impatient.send(harness.id, conversation.id, "hello", {
@@ -84,7 +82,7 @@ test(
       assert.equal(faux.state.callCount, 1);
       const stream = await client.watch(harness.id);
       const runtime = server.reconciler.runtime(harness.id);
-      // Native extension-created entries exercise the real commit observer and ZeroMQ path.
+      // Native extension-created entries exercise the real commit observer and the HTTP event stream.
       for (let batch = 0; batch < 110; batch++) {
         await runtime.native.commit(async (tx) => {
           for (let index = 0; index < 10; index++)
@@ -106,7 +104,8 @@ test(
       const first=await iterator.next();
       assert.equal(first.value.text,"activity 0:0");
       assert.equal(typeof first.value.cursor,"string");
-      assert.ok(client.streams.values().next().value.queue.length<=32);
+      // A reader that does not keep up holds a bounded queue; the rest waits in the daemon's history.
+      assert.ok(client.streams.values().next().value.queue.length<=256);
       await stream.close();
       assert.equal((await client.harnesses.list())[0].actual, "running");
       assert.equal(

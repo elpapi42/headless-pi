@@ -6,7 +6,7 @@ import type {
 } from "@earendil-works/pi-durable";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import type { Activity } from "../types.js";
-import { HpiError, MAX_FRAME_BYTES } from "../protocol.js";
+import { HpiError, MAX_EVENT_BYTES } from "../protocol.js";
 import {
   ActivityStore,
   type Position,
@@ -183,10 +183,10 @@ export async function historyPage(
       cursor: store.cursor(harness, conversationId, item.position, tree),
     };
     const size = Buffer.byteLength(JSON.stringify(activity));
-    if (size > MAX_FRAME_BYTES - 16384)
+    if (size > MAX_EVENT_BYTES - 16384)
       throw new HpiError(
         "activity_too_large",
-        "Stored activity exceeds the transport frame limit",
+        "Stored activity exceeds the transport size limit",
       );
     if (items.length && bytes + size > 1024 * 1024) {
       exhausted = false;

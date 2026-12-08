@@ -28,7 +28,7 @@ const cli = new URL("../../packages/cli/dist/main.js", import.meta.url)
   .pathname;
 
 test(
-  "real ZeroMQ multi-client flow, JSON CLI, live-only watch, per-conversation models and restart reconciliation",
+  "real HTTP multi-client flow, JSON CLI, live-only watch, per-conversation models and restart reconciliation",
   { timeout: 30000 },
   async () => {
     const directory = await mkdtemp(join(tmpdir(), "hpi-integration-"));
@@ -179,9 +179,7 @@ test(
         diagnostic += chunk;
       });
       await eventually(() =>
-        [...server.peers.values()].some(
-          (peer) => peer.subscriptions.size === 1,
-        ),
+        server.watching === 1,
       );
       assert.equal(
         (await a.send(harness.id, fork.id, "second", { wait: true })).settlement

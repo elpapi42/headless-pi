@@ -58,7 +58,7 @@ process.stdout.write(output);process.stderr.write(result.stderr||'');process.exi
   const unitFile = join(directory, "config", "systemd", "user", "hpi.service");
   let client;
   try {
-    const initial = await startDaemon({stateDir, timeoutMs: 10000});
+    const initial = await startDaemon({stateDir, listen: "127.0.0.1:0", timeoutMs: 10000});
     client = await connect();
     const harness = await client.harnesses.start(project, {name: "worker"});
     const conversation = await client.conversations.create(harness.id, {model: "openai/gpt-6-sol"});
@@ -101,7 +101,7 @@ process.stdout.write(output);process.stderr.write(result.stderr||'');process.exi
     assert.ok(!removed.stdout.includes("=enabled"));
     assert.equal(await readFile(credentials, "utf8"), "fixture credentials");
 
-    await startDaemon({stateDir, timeoutMs: 10000});
+    await startDaemon({stateDir, listen: "127.0.0.1:0", timeoutMs: 10000});
     client = await connect();
     assert.equal((await client.conversations.list(harness.id)).items[0].id, conversation.id);
     assert.equal((await client.harnesses.list()).find((item) => item.id === stopped.id).desired, "stopped");

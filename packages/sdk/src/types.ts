@@ -97,6 +97,8 @@ export type DaemonInfo = {
   stateDir: string;
   pid: number;
   instanceId: string;
+  /** The address the daemon listens on, as clients on its machine reach it. */
+  url?: string;
   recovering: boolean;
   errors: {
     id: string;
@@ -220,6 +222,8 @@ export interface AuthInteraction {
   signal?: AbortSignal;
 }
 export interface Client {
+  /** The daemon's process, address, state directory, and harnesses that failed to recover. */
+  health(): Promise<DaemonInfo>;
   harnesses: {
     start(
       ref: HarnessRef,

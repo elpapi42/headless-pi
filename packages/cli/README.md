@@ -30,7 +30,8 @@ Use `hpi watch -h worker -c 42 --tree` to include conversation 42 and all recurs
 ## Commands and help
 
 ```text
-hpi daemon start [--state-dir <path>]
+hpi daemon start [--state-dir <path>] [--listen <host:port>]
+hpi daemon status
 hpi daemon stop
 hpi daemon restart
 hpi harness start [path|id|name] [--name <name>]
@@ -73,7 +74,7 @@ Missing and ambiguous context returns actionable errors. JSON errors use `harnes
 
 The two creation forms are one command, and so are the two forms of `mcp add`, for 22 operations. Every command accepts `--json`. Get command-specific arguments, options, and examples with `hpi harness start --help` or `hpi help harness start`. `hpi --version` shows the installed version. Help and version also support `--json`.
 
-`daemon start` writes or updates the managed systemd user unit, enables startup and lingering, starts the service, and checks ZeroMQ readiness. Only this command accepts `--state-dir`. The default is `~/.hpi`, and the unit saves the location. A different location conflicts with a running daemon.
+`daemon start` writes or updates the managed systemd user unit, enables startup and lingering, starts the service, and checks HTTP readiness. Only this command accepts `--state-dir` and `--listen` (default `127.0.0.1:24744`, saved in the unit like the state directory). `daemon status` shows the daemon's address, process, state directory and harnesses that failed to recover. Every command takes the global `--url <url>` (or `HPI_URL`) to reach a daemon on another machine; without it, the CLI uses the address this machine's daemon wrote in `$XDG_RUNTIME_DIR/hpi/daemon.json`. The default is `~/.hpi`, and the unit saves the location. A different location conflicts with a running daemon.
 
 `daemon stop` uninstalls the service: disable persistent and runtime startup, stop the daemon, delete its managed unit, reload systemd, and verify removal. Already uninstalled succeeds. JSON output is `{"stopped":true}`. State, conversations, credentials, project files, installed packages, and harness desired states are preserved. User lingering stays enabled for other services. Headless Pi will not start at reboot without its service. To reuse a custom state directory after reinstalling, pass `--state-dir` to `daemon start` again.
 

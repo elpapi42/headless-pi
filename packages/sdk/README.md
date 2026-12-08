@@ -1,6 +1,6 @@
 # @elpapi42/headless-pi-sdk
 
-TypeScript SDK for a local, shared Pi Durable daemon. The SDK includes the compiled private daemon, LMDB, ZeroMQ, and pinned native Pi packages. The CLI is a separate package and is not required.
+TypeScript SDK for a shared Pi Durable daemon, over its [HTTP API](../../HTTP.md). The SDK includes the compiled private daemon, LMDB, and pinned native Pi packages. The CLI is a separate package and is not required.
 
 Requires Linux, Node.js 22.19 or later, systemd user services, and util-linux `/usr/bin/flock`. The package name is configured for this MVP and has not been published.
 
@@ -45,7 +45,7 @@ try {
 }
 ```
 
-`connect()` never starts the daemon. Imports and package installation have no service side effects. `startDaemon({ stateDir?, timeoutMs? })` saves service configuration and checks readiness. `connect({ timeoutMs? })` changes the ordinary RPC timeout, which defaults to 30 seconds. Wait operations have no completion timeout and still detect connection loss.
+`connect()` never starts the daemon. Imports and package installation have no service side effects. `startDaemon({ stateDir?, listen?, timeoutMs? })` saves service configuration (state directory and `host:port` listen address) and checks readiness. `connect({ url?, timeoutMs? })` reaches the daemon at `url`, then `HPI_URL`, then the address the local daemon wrote in `$XDG_RUNTIME_DIR/hpi/daemon.json`; with none, it fails with `daemon_unavailable`. `timeoutMs` changes the ordinary request timeout, which defaults to 30 seconds. Wait operations have no completion timeout and still detect connection loss: the client checks the daemon every 2 seconds and closes itself, failing pending calls, when the daemon is gone or is another instance. `client.health()` returns the daemon's process, address, state directory and recovery errors.
 
 ## Daemon service
 
@@ -98,7 +98,7 @@ Send options are `requestId?`, `whenBusy?: "follow-up" | "steer" | "reject"`, `w
 
 Conversation creation also accepts a harness-scoped `requestId`. Repeating it with identical creation options returns the original conversation, including after a lost response or daemon restart. Different options return `request_id_conflict`. The receipt shares the native SQLite creation transaction and adds no LMDB index. An omitted fork entry is resolved only on the first creation. Without a request ID, each call creates a new conversation. A daemon with this addition is required.
 
-`HpiError` has `code`, `message`, optional `details`, and `toJSON()`. A failed lifecycle command can leave accepted desired intent in place. List harnesses to inspect convergence. Reconnect explicitly after a daemon restart or a lost connection.
+`HpiError` has `code`, `message`, optional `details`, and `toJSON()`. A failed lifecycle command can leave accepted desired intent in place. List harnesses to inspect convergence. Reconnect explicitly after a daemon restart or a lost connection. `daemon_unavailable` means a request did not reach the daemon, or was a read; `delivery_uncertain` means a write may have been accepted, with `details.requestId` for `send` to retry it safely.
 
 ## Authentication
 
@@ -178,7 +178,7 @@ const tree = await client.watch("worker", {
 
 Conversation summaries expose optional `owner: { conversationId, taskId }` through existing metadata operations. Ownerless conversations omit it. The existing `parent` field remains the fork source. These fields are available in stopped-harness listings without loading extensions.
 
-Save the cursor after processing each activity. Transport loss ends the subscription explicitly. Reconnect with the last saved cursor. Closing a listener leaves accepted work running.
+Save the cursor after processing each activity. After a dropped connection the subscription resumes by itself after its last activity, while the daemon is the same instance. When the daemon is gone or restarted, the subscription ends with an error and the client closes; connect again and resume with the last saved cursor. Closing a listener leaves accepted work running.
 
 ```ts
 const stream = await client.watch("worker", {
@@ -198,7 +198,7 @@ Tree cursors belong to the selected harness, root conversation, and tree mode. T
 
 Durable SQLite retains transcript content. LMDB holds ordered entry references and supplemental nested-tool/error payloads. Capture runs without watchers. Supplemental payloads first share their source transaction in a private Durable outbox document, then enter LMDB. Recovery drains pending documents and indexes missing entries before serving history. Retiring an outbox clears its payload but leaves small native document metadata. Existing transcripts are available after upgrade; previously transient supplemental activity cannot be reconstructed.
 
-Readers request pages of at most 32 activities, normally at most 1 MiB. A single larger activity may occupy one page, within the 32 MiB transport limit. Slow readers do not accumulate an unbounded memory queue. History remains until harness destruction; stop and restart preserve it. `follow: false` works for stopped harnesses without loading extensions or resuming tasks. The private protocol is version 3, so upgrade the SDK, daemon, CLI, and web process together. Back up the complete state directory with the daemon stopped to keep SQLite and LMDB consistent.
+The daemon reads history in pages of at most 32 activities, normally at most 1 MiB, and streams them only as fast as the reader takes them: a subscription buffers at most 256 activities, then stops reading, so TCP holds the daemon back. A single activity is at most 32 MiB. History remains until harness destruction; stop and restart preserve it. `follow: false` works for stopped harnesses without loading extensions or resuming tasks. The HTTP API is version 1 (`/v1`); upgrade the SDK, daemon, CLI, and other clients together. Back up the complete state directory with the daemon stopped to keep SQLite and LMDB consistent.
 
 Extensions load from `<cwd>/.hpi/extensions/` as native Durable default exports, either one object or an array. Supported direct files are `.js`, `.mjs`, `.ts`, and `.mts`, excluding `.d.ts` and `.d.mts`. For each immediate folder, `package.json` can declare `"pi": { "extensions": ["./src/main.ts"] }` with explicit relative module paths. That declaration takes precedence, including an empty array. Otherwise Headless Pi selects `index.ts`, `index.js`, `index.mts`, or `index.mjs`, in that order. Helper modules load through imports, without recursive discovery or manifest glob expansion.
 

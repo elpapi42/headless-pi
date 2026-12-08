@@ -11,6 +11,7 @@ import { connect, startDaemon, stopDaemon, restartDaemon, HpiError } from "@elpa
 import type {
   Client,
   ConversationOptions,
+  DaemonInfo,
   ExtensionSelection,
   ErrorInfo,
   SendOptions,
@@ -205,6 +206,10 @@ function mcpEntry(target: string[], options: McpAddOptions): Record<string, unkn
   };
 }
 
+function ready(title: string, info: DaemonInfo): string {
+  return `${title} (PID ${info.pid}).${info.url ? `\nAddress: ${output.plain(info.url)}` : ""}\nState directory: ${output.plain(info.stateDir)}`;
+}
+
 /** Command parsing, presentation, and terminal interaction stay above the public SDK. */
 export async function run(
   argv: string[],
@@ -220,7 +225,8 @@ export async function run(
     output.line(json() ? JSON.stringify(value) : human);
   const connected = async (): Promise<Client> => {
     if (signal.aborted) throw new HpiError("cancelled", "Command canceled");
-    client ??= await connect();
+    const url = program.opts<{ url?: string }>().url;
+    client ??= await connect(url === undefined ? {} : { url });
     if (signal.aborted) {
       await client.close();
       throw new HpiError("cancelled", "Command canceled");
@@ -237,6 +243,7 @@ export async function run(
       "Output JSON instead of human-readable text (watch uses JSONL)",
     )
     .option("-v, --version", "Show the installed version")
+    .option("--url <url>", "The daemon's address (default: HPI_URL, then this machine's daemon)")
     .helpOption("--help", "Show help for this command")
     .helpCommand(false)
     .exitOverride()
@@ -300,14 +307,33 @@ export async function run(
         "--state-dir <path>",
         "State directory, saved in the service configuration (first default: ~/.hpi)",
       )
-      .action(async (options: { stateDir?: string }) => {
-        const info = await startDaemon({ stateDir: options.stateDir });
+      .option(
+        "--listen <host:port>",
+        "Address the HTTP API listens on, saved in the service configuration (first default: 127.0.0.1:24744)",
+      )
+      .action(async (options: { stateDir?: string; listen?: string }) => {
+        const info = await startDaemon({
+          ...(options.stateDir === undefined ? {} : { stateDir: options.stateDir }),
+          ...(options.listen === undefined ? {} : { listen: options.listen }),
+        });
+        await report(info, ready("Daemon is ready", info));
+      }),
+    "  hpi daemon start\n  hpi daemon start --state-dir /path/to/state\n  hpi daemon start --listen 127.0.0.1:24744",
+  );
+  examples(
+    daemon.command("status")
+      .description("Show the daemon's address, process, state directory, and harnesses that failed to recover.")
+      .action(async () => {
+        const api = await connected();
+        const info = await api.health();
         await report(
           info,
-          `Daemon is ready (PID ${info.pid}).\nState directory: ${output.plain(info.stateDir)}`,
+          `${ready(info.recovering ? "Daemon is recovering harnesses" : "Daemon is ready", info)}${
+            info.errors.length ? `\nHarnesses that failed: ${info.errors.map((item) => output.plain(item.id)).join(", ")}` : ""
+          }`,
         );
       }),
-    "  hpi daemon start\n  hpi daemon start --state-dir /path/to/state",
+    "  hpi daemon status\n  hpi daemon status --url http://10.0.0.5:24744",
   );
   examples(
     daemon.command("stop")
@@ -323,7 +349,7 @@ export async function run(
       .description("Restart the installed daemon with its saved configuration and wait for harness recovery.")
       .action(async () => {
         const info = await restartDaemon();
-        await report(info, `Daemon restarted and ready (PID ${info.pid}).\nState directory: ${output.plain(info.stateDir)}`);
+        await report(info, ready("Daemon restarted and ready", info));
       }),
     "  hpi daemon restart\n  hpi daemon restart --json",
   );

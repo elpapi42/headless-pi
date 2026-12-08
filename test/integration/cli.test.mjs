@@ -56,6 +56,15 @@ test(
       server = await Server.open(join(directory, "state"), { models });
       client = await connect();
       assert.match((await run("harness", "list")).stdout, /No harnesses/);
+      const status = JSON.parse((await run("--json", "daemon", "status")).stdout);
+      assert.equal(status.url, server.url);
+      assert.equal(status.instanceId, server.instanceId);
+      assert.match((await run("daemon", "status")).stdout, new RegExp(`Address: ${server.url}`));
+      // --url and HPI_URL name a daemon; the local address file is used only without them.
+      assert.match((await run("--url", server.url, "harness", "list")).stdout, /No harnesses/);
+      await assert.rejects(run("--json", "--url", "http://127.0.0.1:1", "harness", "list"), (error) =>
+        JSON.parse(error.stderr).error.code === "daemon_unavailable",
+      );
       const start = await run("harness", "start", project, "--name", "worker");
       assert.match(start.stdout, /is running/);
       assert.equal(start.stderr, "");
@@ -114,8 +123,7 @@ test(
       }
       await eventually(
         () =>
-          [...server.peers.values()].filter((peer) => peer.subscriptions.size)
-            .length === 2,
+          server.watching === 2,
       );
       const receipt = await run(
         "send",

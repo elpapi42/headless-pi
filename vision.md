@@ -16,7 +16,7 @@ Core principle: Build reusable agent execution infrastructure, not another agent
 
 Three components:
 
-- Daemon: Long-running local service reconciling desired harness state, hosting Pi Durable instances, routing execution, and streaming activity over ZeroMQ.
+- Daemon: Long-running service reconciling desired harness state, hosting Pi Durable instances, routing execution, and serving an HTTP API that streams activity as server-sent events.
 - SDK: TypeScript interface for harness management and conversation interaction.
 - CLI ("hpi"): Thin wrapper around the SDK, exposing the same essential operations.
 
@@ -24,21 +24,21 @@ The CLI uses the SDK for every operation. It does not access storage, communicat
 
 Communication
 
-SDK-to-daemon communication uses ZeroMQ exclusively, with local "ipc://" endpoints.
+Clients reach the daemon over HTTP (since 2026-12-08; ZeroMQ IPC before). The API is specified in HTTP.md.
 
-- SDK clients communicate with the daemon through ZeroMQ. The CLI is an SDK client.
+- One route per CLI command (`/v1/<group>/<command>`): GET for reads, POST for changes, targets (harness, conversation, workspace) in the query, options in the query for GET and in a JSON body for POST.
+- The SDK is an HTTP client, and the CLI is an SDK client. Any other program may call the API directly.
 - The daemon calls its hosted Pi Durable harnesses directly in the same process. No daemon-to-harness transport is required.
 - Multiple clients can interact with and observe the same harness concurrently.
-- Support request/response operations and streaming subscriptions.
-- No HTTP, WebSockets, or alternate transports in v1.
+- No authentication yet: the default listen address is loopback (127.0.0.1:24744). Security is the next step.
 
-Ordinary SDK commands use request-response and return one result or error. A command with "wait: true" waits for its native completion or settlement without blocking unrelated commands or clients. Requests and replies carry correlation IDs, allowing concurrent commands and subscriptions on one connection.
+Ordinary commands are one request and one JSON answer. A command with "wait: true" holds its request open until native completion or settlement, without blocking unrelated commands or clients; closing the connection stops the wait, not the work.
 
-"watch" subscribes and receives an acknowledgment before exposing its async iterable of activities with optional replay. Authentication may exchange interaction requests and answers before its final result. The SDK's daemon-start operation performs local service setup before the daemon can accept requests, then checks readiness through its endpoint.
+"watch" is a server-sent event stream whose events carry each activity's cursor as their id, so a reconnecting client resumes after its last activity (`Last-Event-ID`). The daemon writes only as fast as the client reads. Sign-ins (provider and MCP) answer with an event stream of progress, prompts and the result; answers and cancellation are separate requests, and closing the stream cancels. The SDK's daemon-start operation performs local service setup before the daemon can accept requests, then checks readiness with `GET /v1/health`.
 
 The daemon is the sole writable owner of every hosted Pi Durable runtime. Each harness has its own storage and extension registry.
 
-The MVP runs one daemon per OS user. Clients discover a fixed, private per-user ZeroMQ IPC endpoint independent of the daemon's state directory. Only "hpi daemon start" accepts "--state-dir". The OS service configuration preserves that location across restarts and reboots. Connected clients do not select a state directory or open LMDB.
+The MVP runs one daemon per OS user. The running daemon writes its address to a private per-user runtime directory (`$XDG_RUNTIME_DIR/hpi/daemon.json`), independent of its state directory, and local clients read it there. Remote clients name the daemon with `HPI_URL` or a `url` option. Only "hpi daemon start" accepts "--state-dir" and "--listen". The OS service configuration preserves that location across restarts and reboots. Connected clients do not select a state directory or open LMDB.
 
 Harnesses share one process and failure boundary. A fatal process failure interrupts all hosted harnesses. A blocking extension can stall the daemon and every harness. Individual harnesses cannot be forcibly terminated independently of the daemon.
 
@@ -62,10 +62,10 @@ Default:
 
 - LMDB: Desired harness configuration, ordered activity references, supplemental activity payloads, and cursor metadata, owned exclusively by the daemon.
 - SQLite: Isolated Pi Durable storage for each harness.
-- IPC: The daemon's fixed endpoint lives in a private per-user runtime directory, separate from state storage.
+- Runtime: The daemon's lock and address file live in a private per-user runtime directory, separate from state storage.
 - Auth: Persistent pi-ai credentials, kept separate from registry metadata.
 
-Only the daemon opens LMDB and Pi Durable storage. The SDK requests state and operations through ZeroMQ. The CLI accesses them through the SDK.
+Only the daemon opens LMDB and Pi Durable storage. The SDK requests state and operations over HTTP. The CLI accesses them through the SDK.
 
 Configuration resolution:
 
@@ -75,7 +75,7 @@ Configuration resolution:
 
 An explicit different location conflicts with an already running daemon and returns "state_dir_conflict". When the service is stopped, an explicit location can replace its saved configuration without moving or deleting previous data. Automatic data migration and multiple daemons for one user are outside MVP scope. Only the SDK's "startDaemon" bootstrap accepts "stateDir"; connected clients have no state-directory option. "HPI_STATE_DIR" is not a client configuration mechanism.
 
-Paths are canonicalized. Relative harness paths resolve from the SDK or CLI caller's current directory. The state directory and IPC runtime directory must have restrictive local permissions.
+Paths are canonicalized. Relative harness paths resolve from the SDK or CLI caller's current directory, which the SDK sends; paths always name the daemon's machine. The state directory and runtime directory must have restrictive local permissions.
 
 Minimal registry schema
 
@@ -96,7 +96,7 @@ The record key is the stable harness ID. The daemon maintains name and canonical
 
 Observed state stays in memory: "starting", "running", "stopping", "stopped", "destroying", or "error", with an optional last error. "running" means the harness is open and available, even if its conversations are idle. List and lifecycle responses include the desired configuration and observed state. Runtime IDs, generations, endpoints, timestamps, messages, activity, and credentials are not part of HarnessSpec.
 
-"SDK harnesses.list()" sends a ZeroMQ request to the daemon. The daemon reads the LMDB harness records, adds current observed state and errors, and returns the result. The SDK never opens the database. Listing requires a reachable daemon; an unavailable daemon returns an explicit error rather than triggering direct client storage access.
+"SDK harnesses.list()" sends `GET /v1/harness/list` to the daemon. The daemon reads the LMDB harness records, adds current observed state and errors, and returns the result. The SDK never opens the database. Listing requires a reachable daemon; an unavailable daemon returns an explicit error rather than triggering direct client storage access.
 
 An OS process-lifetime lock at the fixed per-user runtime location establishes exclusive daemon ownership across state directories. The Linux implementation uses util-linux "/usr/bin/flock --no-fork" and Node's "process.execve" to retain the daemon PID and kernel lock. A stale process ID, endpoint, or LMDB record is not proof of ownership.
 
@@ -248,7 +248,7 @@ Forking inherits the parent's transcript and applicable agent configuration, inc
 
 When "--at" is omitted, use the latest committed entry.
 
-"SDK conversations.list(harnessId)" sends a ZeroMQ request to the daemon. The daemon resolves the harness and scans Pi Durable's stored conversation records and per-conversation model configuration. It includes persisted forks and extension-created conversations. The result is a page with "items" and an optional opaque "next" cursor:
+"SDK conversations.list(harnessId)" sends `GET /v1/conversation/list` to the daemon. The daemon resolves the harness and scans Pi Durable's stored conversation records and per-conversation model configuration. It includes persisted forks and extension-created conversations. The result is a page with "items" and an optional opaque "next" cursor:
 
 type ConversationSummary = {
   id: number;
@@ -381,7 +381,7 @@ Total: 12 CLI commands.
 
 The SDK provides the same operations as the CLI:
 
-- Connect to the user's daemon at its fixed IPC endpoint.
+- Connect to the daemon at `--url`, `HPI_URL`, or the address the user's local daemon wrote in its runtime directory.
 - Discover and manage harnesses.
 - Create, list, and fork conversations.
 - Submit instructions with delivery semantics.
@@ -389,7 +389,7 @@ The SDK provides the same operations as the CLI:
 - Trigger compaction and abort.
 - Authenticate supported providers.
 
-Every CLI command delegates to the SDK. The CLI parses arguments, handles terminal interaction, and renders SDK results and errors as human text or optional JSON/JSONL. SDK operations reach the owning daemon through ZeroMQ, and the daemon calls Pi Durable directly.
+Every CLI command delegates to the SDK. The CLI parses arguments, handles terminal interaction, and renders SDK results and errors as human text or optional JSON/JSONL. SDK operations reach the owning daemon over HTTP, and the daemon calls Pi Durable directly.
 
 Agreed SDK surface
 
@@ -440,7 +440,7 @@ Identifier shapes:
 - Multiple SDK clients can safely request the same registry and harness through the daemon simultaneously.
 - Harnesses share the daemon's process and failure boundary. Separate harness processes are out of scope for MVP.
 
-MVP targets one Unix-like host supporting ZeroMQ IPC. That host can be a local machine or a single cloud VM, with SDK clients running on the same host. Remote client transports and multi-host orchestration are out of scope. Linux with a systemd user service is the initial service-integration target; boot before login requires user lingering. Additional OS service integrations are separate support milestones.
+The daemon targets one Unix-like host. That host can be a local machine or a single cloud VM; clients can run on the same host or reach its HTTP API from elsewhere (without authentication yet). Multi-host orchestration is out of scope. Linux with a systemd user service is the initial service-integration target; boot before login requires user lingering. Additional OS service integrations are separate support milestones.
 
 8. External Applications
 
@@ -460,14 +460,14 @@ Gateways communicate exclusively through the SDK. They do not embed Pi Durable o
 
 9. Out of Scope
 
-- HTTP or WebSocket APIs.
+- WebSocket APIs, and authentication of the HTTP API (the next step).
 - Built-in third-party gateways.
 - Production web or graphical interfaces. Clients of the SDK, such as a local playground, live outside this repository.
 - Built-in agent configuration beyond harness extension defaults and conversation add/remove selection.
 - Automatic skills, system-prompt, or "AGENTS.md" loading.
 - Global extensions or agent profiles.
 - Custom provider implementations.
-- Managed cloud infrastructure, remote client transports, or multi-machine orchestration. Running Headless Pi on one cloud VM through local IPC is supported.
+- Managed cloud infrastructure or multi-machine orchestration. Running Headless Pi on one cloud VM is supported.
 - Full exposure of every native Pi Durable API.
 - Dedicated transcript-history browsing commands.
 - Multiple daemon instances per OS user, automatic state-directory migration, and infrastructure-style manifests or planning.
@@ -520,7 +520,7 @@ headless-pi/
 │   │   │   ├── types.ts          # Public resource/activity types
 │   │   │   └── daemon/
 │   │   │       ├── main.ts       # Separate process entry point
-│   │   │       ├── server.ts     # ZeroMQ request handling
+│   │   │       ├── server.ts     # HTTP routes and event streams
 │   │   │       ├── reconciler.ts
 │   │   │       ├── store.ts      # LMDB desired state
 │   │   │       ├── harness.ts    # Pi Durable integration
@@ -545,7 +545,7 @@ The dependency direction is CLI -> SDK. The CLI declares the SDK as a runtime de
 
 The SDK package includes the daemon as a separate process entry point. This lets "startDaemon()" install and start the service without requiring the CLI. Importing the SDK client does not load or start the daemon. The daemon hosts all active harness instances inside its one process, as specified in section 2.
 
-The protocol remains an internal SDK module shared by the client and daemon. The MVP does not add separate daemon or protocol packages. Installing the SDK therefore also installs its Pi Durable, pi-ai, LMDB, and ZeroMQ runtime dependencies.
+The protocol remains an internal SDK module shared by the client and daemon. The MVP does not add separate daemon or protocol packages. Installing the SDK therefore also installs its Pi Durable, pi-ai, and LMDB runtime dependencies. The HTTP server and client use only Node's own modules.
 
 Each package has its own package manifest, TypeScript build, tests, generated "dist/" directory, and published artifact. The root is private and holds workspace configuration, one lockfile, shared development configuration, and integration tests. The SDK builds before the CLI. Pin the tested SDK dependency in CLI releases.
 
@@ -570,7 +570,7 @@ On Linux, "startDaemon()" performs this sequence through the SDK's bootstrap mod
 3. Generate the persistent service definition with the selected state path and correctly escaped unit values. Write a changed definition atomically. The service executes the daemon module directly, rather than invoking "hpi daemon start" recursively.
 4. Run "systemctl --user daemon-reload" after a unit-file change, then "systemctl --user enable --now hpi.service" to enable and start the service.
 5. Configure user lingering with "loginctl enable-linger" when needed for boot before login and operation after logout. Permission or service-configuration failures return structured errors instead of claiming boot integration succeeded.
-6. Wait for the daemon's ZeroMQ endpoint to report readiness before returning. A started systemd unit alone is not proof that Headless Pi is ready to accept commands.
+6. Wait for the daemon's `GET /v1/health` to report readiness before returning. A started systemd unit alone is not proof that Headless Pi is ready to accept commands.
 
 Example unit for the default state directory, with illustrative executable paths replaced by the installer:
 
@@ -596,7 +596,7 @@ Bootstrap is idempotent. If the matching service already runs with unchanged con
 
 The SDK serializes start, stop, and restart through the same separate kernel lock and private bootstrap process entry. A changed unit retains a pending-readiness comment until setup and recovery succeed. A later call retries an interrupted application. Clearing that comment also reloads the unit. Service control refuses unmarked, symlinked, foreign-owned unit files and units loaded from another location. Restart validates readiness against systemd's MainPID and the saved state directory. Stop verifies shutdown and boot disablement before deleting the unit, then verifies its absence. Service command, file-removal, timeout, and recovery failures are reported instead of claiming success. No service-control operation modifies harness desired states.
 
-Standalone binary distribution is possible separately, but native dependencies such as LMDB and ZeroMQ require additional platform packaging. It is outside the initial distribution scope.
+Standalone binary distribution is possible separately, but native dependencies such as LMDB require additional platform packaging. It is outside the initial distribution scope.
 
 References: [npm executable packages](https://docs.npmjs.com/cli/v11/configuring-npm/package-json/#bin), [systemd services](https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html), and [user lingering](https://www.freedesktop.org/software/systemd/man/latest/loginctl.html).
 

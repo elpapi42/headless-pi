@@ -130,7 +130,7 @@ test("contextual CLI resolves local targets and explicit global targets without 
       child.stdout.on("data", (chunk) => { watcher.stdout += chunk; });
       child.stderr.on("data", (chunk) => { watcher.stderr += chunk; });
     }
-    await eventually(() => [...server.peers.values()].filter((peer) => peer.subscriptions.size).length === 2);
+    await eventually(() => server.watching === 2);
     await client.send(harness.id, conversation.id, "First conversation", { wait: true });
     await client.send(harness.id, second.id, "Second conversation", { wait: true });
     await eventually(() => watchers[0].stdout.trim().split("\n").length === 4 && watchers[1].stdout.trim().split("\n").length === 2);

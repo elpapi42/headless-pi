@@ -1,8 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { Dealer } from "zeromq";
-import { endpoint, validateEndpoint } from "./paths.js";
-import { decode, encode, HpiError, VERSION } from "./protocol.js";
-import type { Command, Frame } from "./protocol.js";
+import { Agent as HttpAgent, request as httpRequest } from "node:http";
+import type { ClientRequest, IncomingMessage } from "node:http";
+import { Agent as HttpsAgent, request as httpsRequest } from "node:https";
+import { localDaemonUrl } from "./paths.js";
+import { HpiError, INSTANCE_HEADER, QUERY_ARGUMENTS, ROUTES } from "./protocol.js";
+import type { Command } from "./protocol.js";
 import type {
   Activity,
   ActivitySubscription,
@@ -10,77 +12,166 @@ import type {
   AuthPrompt,
   Client,
   DaemonInfo,
+  ErrorInfo,
 } from "./types.js";
+/** Commands that change nothing: a failed request is safe to retry. */
+const READS = new Set<Command>(["health", "harness.list", "conversation.list", "auth.list", "models.list", "mcp.list", "watch"]);
+/** Network errors raised before a request could reach the daemon. */
+const UNREACHED = new Set(["ECONNREFUSED", "ENOENT", "ENOTFOUND", "EAI_AGAIN", "EHOSTUNREACH", "ENETUNREACH"]);
+const QUEUE_HIGH = 256;
+const QUEUE_LOW = 64;
+type ServerEvent = { event: string; id?: string; data: unknown };
+/** Reads server-sent events from a response until it ends. */
+async function* events(response: IncomingMessage): AsyncGenerator<ServerEvent> {
+  response.setEncoding("utf8");
+  let buffer = "";
+  for await (const chunk of response as AsyncIterable<string>) {
+    buffer += chunk.replace(/\r\n?/g, "\n");
+    let end: number;
+    while ((end = buffer.indexOf("\n\n")) >= 0) {
+      const block = buffer.slice(0, end);
+      buffer = buffer.slice(end + 2);
+      let event = "message";
+      let id: string | undefined;
+      const data: string[] = [];
+      for (const line of block.split("\n")) {
+        if (!line || line.startsWith(":")) continue;
+        const colon = line.indexOf(":");
+        const field = colon < 0 ? line : line.slice(0, colon);
+        const value = colon < 0 ? "" : line.slice(colon + 1).replace(/^ /, "");
+        if (field === "event") event = value;
+        else if (field === "id") id = value;
+        else if (field === "data") data.push(value);
+      }
+      if (!data.length) continue;
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(data.join("\n"));
+      } catch {
+        throw new HpiError("protocol_mismatch", "Invalid event from the daemon");
+      }
+      yield { event, ...(id === undefined ? {} : { id }), data: parsed };
+    }
+  }
+}
+function errorFrom(info: unknown): HpiError {
+  const value = (info ?? {}) as Partial<ErrorInfo>;
+  return new HpiError(
+    typeof value.code === "string" ? value.code : "operation_failed",
+    typeof value.message === "string" ? value.message : "Operation failed",
+    value.details,
+  );
+}
+async function readJson(response: IncomingMessage): Promise<unknown> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of response as AsyncIterable<Buffer>) chunks.push(chunk);
+  const text = Buffer.concat(chunks).toString("utf8");
+  try {
+    return text ? JSON.parse(text) : null;
+  } catch {
+    throw new HpiError("protocol_mismatch", "Invalid response from the daemon");
+  }
+}
+/** An activity stream: `GET /v1/watch` as server-sent events, resumed after a dropped connection. */
 class Subscription implements ActivitySubscription {
   private queue: Activity[] = [];
-  private wakePending = true;
   private waiter?: () => void;
   private ended = false;
   private failure?: Error;
   private consumed = false;
-  private tail: Promise<unknown> = Promise.resolve();
+  private request?: ClientRequest;
+  private cursor?: string;
+  /** Resolves when a full queue drained: the stream is not read meanwhile, so TCP slows the daemon down. */
+  private drained?: () => void;
   constructor(
-    private readPage: () => Promise<{ items: Activity[]; done: boolean }>,
-    private unsubscribe: () => Promise<void>,
+    private readonly connect: (resume?: string) => Promise<{ request: ClientRequest; response: IncomingMessage }>,
+    private readonly recover: () => Promise<boolean>,
+    private readonly forget: (subscription: Subscription) => void,
   ) {}
-  wake(): void {
-    this.wakePending = true;
+  async start(): Promise<void> {
+    const { request, response } = await this.connect();
+    this.attach(request, response);
+  }
+  private attach(request: ClientRequest, response: IncomingMessage): void {
+    this.request = request;
+    void this.pump(response);
+  }
+  private async pump(response: IncomingMessage): Promise<void> {
+    try {
+      for await (const item of events(response)) {
+        if (this.ended) return;
+        if (item.event === "activity") {
+          this.cursor = item.id ?? this.cursor;
+          this.queue.push(item.data as Activity);
+          this.wake();
+          if (this.queue.length >= QUEUE_HIGH)
+            await new Promise<void>((resolve) => {
+              this.drained = resolve;
+            });
+        } else if (item.event === "end") {
+          const error = (item.data as { error?: ErrorInfo } | null)?.error;
+          this.end(error ? errorFrom(error) : undefined);
+          return;
+        }
+      }
+    } catch {
+      /* A dropped connection is handled below. */
+    }
+    if (this.ended) return;
+    // The connection dropped without an `end`: resume after the last activity while the daemon is the same one.
+    try {
+      if (!(await this.recover())) return;
+      const { request, response: next } = await this.connect(this.cursor);
+      if (this.ended) {
+        request.destroy();
+        return;
+      }
+      this.attach(request, next);
+    } catch (error) {
+      this.end(error instanceof Error ? error : new HpiError("connection_lost", "Activity stream lost"));
+    }
+  }
+  private wake(): void {
     this.waiter?.();
     this.waiter = undefined;
   }
   end(error?: Error): void {
+    if (this.ended) return;
     this.ended = true;
     this.failure = error;
     if (error) this.queue = [];
+    this.request?.destroy();
+    this.forget(this);
     this.wake();
+    this.drained?.();
   }
   async close(): Promise<void> {
-    const ended = this.ended;
     this.end();
     this.queue = [];
-    if (!ended) await this.unsubscribe();
   }
   private async next(): Promise<IteratorResult<Activity>> {
     while (true) {
       if (this.failure) throw this.failure;
       const activity = this.queue.shift();
-      if (activity) return { value: activity, done: false };
-      if (this.ended) return { value: undefined, done: true };
-      if (!this.wakePending)
-        await new Promise<void>((resolve) => {
-          this.waiter = resolve;
-        });
-      if (this.ended) continue;
-      // A notification received during the RPC remains pending, including an empty replay-to-live transition.
-      this.wakePending = false;
-      try {
-        const page = await this.readPage();
-        if (this.ended) continue;
-        this.queue = page.items;
-        if (page.done) {
-          this.end();
-        } else if (page.items.length) this.wakePending = true;
-      } catch (error) {
-        this.end(
-          error instanceof Error ? error : new Error("Activity read failed"),
-        );
-        void this.unsubscribe().catch(() => {});
+      if (activity) {
+        if (this.queue.length <= QUEUE_LOW && this.drained) {
+          this.drained();
+          this.drained = undefined;
+        }
+        return { value: activity, done: false };
       }
+      if (this.ended) return { value: undefined, done: true };
+      await new Promise<void>((resolve) => {
+        this.waiter = resolve;
+      });
     }
   }
   [Symbol.asyncIterator](): AsyncIterator<Activity> {
     if (this.consumed)
-      throw new HpiError(
-        "subscription_in_use",
-        "A subscription supports one iterator",
-      );
+      throw new HpiError("subscription_in_use", "A subscription supports one iterator");
     this.consumed = true;
     return {
-      next: () => {
-        const next = this.tail.then(() => this.next());
-        this.tail = next.catch(() => {});
-        return next;
-      },
+      next: () => this.next(),
       return: async () => {
         await this.close();
         return { done: true, value: undefined };
@@ -88,61 +179,61 @@ class Subscription implements ActivitySubscription {
     };
   }
 }
-type Pending = {
-  resolve: (value: any) => void;
-  reject: (error: unknown) => void;
-  timer?: NodeJS.Timeout;
-  command: Command;
-  args: Record<string, unknown>;
+type InFlight = {
+  request: ClientRequest;
+  fail: (error: Error) => void;
+  /** A write that may already have been accepted when the connection is lost. */
+  write?: () => HpiError;
 };
 export class Connection implements Client {
-  private readonly socket = new Dealer({
-    routingId: randomUUID(),
-    immediate: true,
-    linger: 0,
-    sendTimeout: 1000,
-    heartbeatInterval: 1000,
-    heartbeatTimeout: 5000,
-  });
-  private readonly pending = new Map<string, Pending>();
-  private readonly streams = new Map<string, Subscription>();
-  private readonly interactions = new Map<string, AuthInteraction>();
-  private readonly prompts = new Map<string, AbortController>();
+  private base = "";
+  private agent?: HttpAgent;
   private instance?: string;
-  private session?: string;
   private closed = false;
   private heartbeat?: NodeJS.Timeout;
   private pinging = false;
-  private sendTail: Promise<void> = Promise.resolve();
-  constructor(private readonly timeoutMs = 30000) {}
+  private readonly inFlight = new Set<InFlight>();
+  private readonly streams = new Set<Subscription>();
+  private readonly prompts = new Set<AbortController>();
+  /**
+   * `url` is the daemon's address; without it, `HPI_URL`, then the address the local daemon wrote in the runtime
+   * directory. `local` uses only the local daemon's address.
+   */
+  constructor(
+    private readonly timeoutMs = 30000,
+    private readonly options: { url?: string; local?: boolean } = {},
+  ) {}
   async open(): Promise<DaemonInfo> {
-    await validateEndpoint();
-    this.socket.connect(endpoint());
-    void this.receive();
-    void this.monitor();
-    const info = await this.rpc<
-      DaemonInfo & {
-        clientSessionId: string;
-      }
-    >("health", {}, Math.min(this.timeoutMs, 3000));
+    const url = this.options.local
+      ? await localDaemonUrl()
+      : (this.options.url ?? (process.env.HPI_URL || (await localDaemonUrl())));
+    let parsed: URL;
+    try {
+      parsed = new URL(url);
+      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") throw new Error();
+    } catch {
+      throw new HpiError("invalid_url", `The daemon address ${url} is not an http(s) URL`);
+    }
+    this.base = parsed.href.replace(/\/+$/, "");
+    this.agent = parsed.protocol === "https:" ? new HttpsAgent({ keepAlive: false }) : new HttpAgent({ keepAlive: false });
+    const info = await this.rpc<DaemonInfo>("health", {}, Math.min(this.timeoutMs, 3000));
     this.instance = info.instanceId;
-    this.session = info.clientSessionId;
+    // An idle client still learns that the daemon stopped or restarted, and closes, as a lost connection does.
     this.heartbeat = setInterval(() => {
       if (this.pinging || this.closed) return;
       this.pinging = true;
-      void this.rpc<
-        DaemonInfo & {
-          clientSessionId: string;
-        }
-      >("health", {}, 4000)
-        .then((info) => {
-          if (info.clientSessionId !== this.session)
-            throw new HpiError(
-              "connection_lost",
-              "Daemon ended this client session; reconnect and subscribe again",
-            );
+      void this.rpc<DaemonInfo>("health", {}, 4000)
+        .then((now) => {
+          if (now.instanceId !== this.instance)
+            throw new HpiError("daemon_restarted", "Daemon changed; reconnect and subscribe again");
         })
-        .catch((error) => this.fail(error))
+        .catch((error) =>
+          this.fail(
+            error instanceof HpiError && error.code === "daemon_restarted"
+              ? error
+              : new HpiError("connection_lost", "Daemon connection lost; reconnect and subscribe again"),
+          ),
+        )
         .finally(() => {
           this.pinging = false;
         });
@@ -150,266 +241,213 @@ export class Connection implements Client {
     this.heartbeat.unref();
     return info;
   }
-  async rpc<T>(
+  /** The URL and body of a command's request, from its arguments. */
+  private build(command: Command, args: Record<string, unknown>): { url: string; body?: string } {
+    const route = ROUTES[command];
+    const url = new URL(this.base + route.path);
+    const used = new Set<string>();
+    for (const name of route.query) {
+      const key = QUERY_ARGUMENTS[name] ?? name;
+      const value = args[key];
+      used.add(key);
+      if (value === undefined) continue;
+      // The query carries text: check each value's type here, as the daemon checks a JSON body.
+      const valid =
+        name === "conversation" || name === "limit"
+          ? Number.isSafeInteger(value) && (value as number) >= 1
+          : name === "tree" || name === "follow"
+            ? typeof value === "boolean"
+            : typeof value === "string";
+      if (!valid) throw new HpiError("invalid_request", `Invalid ${key}`);
+      url.searchParams.set(name, String(value));
+    }
+    let body: Record<string, unknown> | undefined;
+    if (route.method === "POST") {
+      body = {};
+      for (const key of route.body) {
+        used.add(key);
+        if (args[key] !== undefined) body[key] = args[key];
+      }
+    }
+    for (const key of Object.keys(args))
+      if (!used.has(key) && args[key] !== undefined)
+        throw new HpiError("invalid_request", `Unsupported argument ${key}`);
+    return { url: url.href, ...(body ? { body: JSON.stringify(body) } : {}) };
+  }
+  /** Sends a request and resolves with the response's head. Errors before an answer arrive are classified. */
+  private exchange(
     command: Command,
     args: Record<string, unknown>,
-    timeout = this.timeoutMs,
-    id = randomUUID(),
-  ): Promise<T> {
-    if (this.closed)
-      throw new HpiError("client_closed", "The SDK client is closed");
-    if (this.pending.size >= 128)
-      throw new HpiError("request_limit", "Too many outstanding requests");
-    const body = encode({
-      v: VERSION,
-      id,
-      instance: this.instance,
-      command,
-      args,
-    });
-    const promise = new Promise<T>((resolve, reject) => {
-      const item: Pending = { resolve, reject, command, args };
-      if (timeout > 0)
-        item.timer = setTimeout(() => {
-          this.pending.delete(id);
-          reject(this.uncertain(item, "Request timed out"));
-        }, timeout);
-      this.pending.set(id, item);
-    });
-    this.sendTail = this.sendTail
-      .catch(() => {})
-      .then(async () => {
-        if (!this.pending.has(id)) return;
-        try {
-          await this.socket.send(body);
-        } catch {
-          const item = this.pending.get(id);
-          if (item) {
-            this.pending.delete(id);
-            clearTimeout(item.timer);
-            item.reject(
-              this.uncertain(item, "Daemon delivery could not be confirmed"),
-            );
-          }
-        }
+    options: { timeout?: number; accept?: string; headers?: Record<string, string> } = {},
+  ): Promise<{ request: ClientRequest; response: IncomingMessage }> {
+    if (this.closed) return Promise.reject(new HpiError("client_closed", "The SDK client is closed"));
+    const { url, body } = this.build(command, args);
+    const route = ROUTES[command];
+    return new Promise((resolve, reject) => {
+      const send = url.startsWith("https:") ? httpsRequest : httpRequest;
+      const request = send(url, {
+        method: route.method,
+        agent: this.agent,
+        headers: {
+          accept: options.accept ?? "application/json",
+          ...(this.instance ? { [INSTANCE_HEADER]: this.instance } : {}),
+          ...(body === undefined
+            ? {}
+            : { "content-type": "application/json", "content-length": String(Buffer.byteLength(body)) }),
+          ...options.headers,
+        },
       });
-    return promise;
+      let settled = false;
+      const entry: InFlight = {
+        request,
+        ...(READS.has(command)
+          ? {}
+          : { write: () => this.uncertain(command, args, "Connection lost after the request may have been accepted") }),
+        fail: (error) => {
+          if (settled) return;
+          settled = true;
+          this.inFlight.delete(entry);
+          clearTimeout(timer);
+          request.destroy();
+          reject(error);
+        },
+      };
+      this.inFlight.add(entry);
+      const timer =
+        options.timeout && options.timeout > 0
+          ? setTimeout(() => entry.fail(this.uncertain(command, args, "Request timed out")), options.timeout)
+          : undefined;
+      request.once("error", (error: NodeJS.ErrnoException) =>
+        entry.fail(
+          UNREACHED.has(error.code ?? "")
+            ? new HpiError("daemon_unavailable", `The daemon at ${this.base} is not reachable`)
+            : this.uncertain(command, args, "Daemon delivery could not be confirmed"),
+        ),
+      );
+      request.once("response", (response) => {
+        if (settled) {
+          response.destroy();
+          return;
+        }
+        settled = true;
+        this.inFlight.delete(entry);
+        clearTimeout(timer);
+        resolve({ request, response });
+      });
+      request.end(body);
+    });
   }
-  private uncertain(item: Pending, message: string): HpiError {
-    if (
-      [
-        "health",
-        "harness.list",
-        "conversation.list",
-        "auth.list",
-        "models.list",
-        "mcp.list",
-        "watch",
-        "unwatch",
-        "watch.next",
-      ].includes(item.command)
-    )
-      return new HpiError("daemon_unavailable", message);
+  /** A request whose outcome is unknown: reads are safe to retry; writes may have been accepted. */
+  private uncertain(command: Command, args: Record<string, unknown>, message: string): HpiError {
+    if (READS.has(command)) return new HpiError("daemon_unavailable", message);
     return new HpiError(
       "delivery_uncertain",
       message,
-      item.command === "send" || (item.command === "conversation.create" && item.args.requestId !== undefined)
-        ? { requestId: item.args.requestId } : undefined,
+      command === "send" || (command === "conversation.create" && args.requestId !== undefined)
+        ? { requestId: args.requestId }
+        : undefined,
     );
   }
-  private async receive(): Promise<void> {
-    try {
-      for await (const [buffer] of this.socket) {
-        if (!buffer) continue;
-        const value = decode(buffer);
-        if (
-          value.v !== VERSION ||
-          typeof value.instance !== "string" ||
-          typeof value.type !== "string"
-        )
-          throw new HpiError("protocol_mismatch", "Invalid Headless Pi response");
-        if (this.instance && value.instance !== this.instance)
-          throw new HpiError(
-            "daemon_restarted",
-            "Daemon changed; reconnect and subscribe again",
-          );
-        const frame = value as unknown as Frame;
-        if (frame.type === "response") {
-          const item = this.pending.get(frame.id);
-          if (!item) continue;
-          this.pending.delete(frame.id);
-          clearTimeout(item.timer);
-          if (frame.error)
-            item.reject(
-              new HpiError(
-                frame.error.code,
-                frame.error.message,
-                frame.error.details,
-              ),
-            );
-          else item.resolve(frame.result);
-        } else if (frame.type === "subscription.ready")
-          this.streams.get(frame.subscriptionId)?.wake();
-        else if (frame.type === "subscription.end") {
-          const stream = this.streams.get(frame.subscriptionId);
-          this.streams.delete(frame.subscriptionId);
-          stream?.end(
-            frame.error
-              ? new HpiError(frame.error.code, frame.error.message)
-              : undefined,
-          );
-        } else if (frame.type === "auth.event")
-          this.interactions.get(frame.id)?.notify(frame.event);
-        else if (frame.type === "auth.prompt.cancel") {
-          this.prompts.get(frame.promptId)?.abort();
-          this.prompts.delete(frame.promptId);
-        } else if (frame.type === "auth.prompt") {
-          const interaction = this.interactions.get(frame.id);
-          if (!interaction) continue;
-          const controller = new AbortController();
-          this.prompts.set(frame.promptId, controller);
-          void Promise.resolve()
-            .then(() =>
-              interaction.prompt({
-                ...(frame.prompt as AuthPrompt),
-                signal: controller.signal,
-              }),
-            )
-            .then(
-              (answer) =>
-                this.rpc("auth.answer", { promptId: frame.promptId, answer }),
-              () =>
-                controller.signal.aborted
-                  ? undefined
-                  : this.rpc("auth.cancel", { loginId: frame.id }),
-            )
-            .catch(() => {})
-            .finally(() => this.prompts.delete(frame.promptId));
-        }
-      }
-      if (!this.closed)
-        this.fail(
-          new HpiError(
-            "connection_lost",
-            "Daemon connection ended; reconnect and subscribe again",
-          ),
-        );
-    } catch (error) {
-      if (!this.closed) this.fail(error);
-    }
+  /** A response's error, which closes the client when the daemon is another instance. */
+  private async failure(response: IncomingMessage): Promise<HpiError> {
+    const value = (await readJson(response).catch(() => null)) as { error?: ErrorInfo } | null;
+    const error = value?.error
+      ? errorFrom(value.error)
+      : new HpiError("protocol_mismatch", `The daemon answered with HTTP ${response.statusCode}`);
+    if (error.code === "daemon_restarted") this.fail(error);
+    return error;
   }
-  private async monitor(): Promise<void> {
+  async rpc<T>(command: Command, args: Record<string, unknown>, timeout = this.timeoutMs): Promise<T> {
+    const { request, response } = await this.exchange(command, args, { timeout });
+    if (response.statusCode !== 200) throw await this.failure(response);
+    const entry: InFlight = { request, fail: () => response.destroy() };
+    this.inFlight.add(entry);
     try {
-      for await (const event of this.socket.events) {
-        if (event.type === "disconnect" && !this.closed) {
-          this.fail(
-            new HpiError(
-              "connection_lost",
-              "Daemon disconnected; reconnect and subscribe again",
-            ),
-          );
-          break;
-        }
-      }
-    } catch {
-      /* Socket close also closes its observer. */
+      return (await readJson(response)) as T;
+    } catch (error) {
+      if (this.closed) throw new HpiError("client_closed", "The SDK client is closed");
+      throw error instanceof HpiError && error.code === "protocol_mismatch"
+        ? error
+        : this.uncertain(command, args, "The daemon's answer was cut off");
+    } finally {
+      this.inFlight.delete(entry);
     }
   }
   private fail(error: unknown): void {
     if (this.closed) return;
     this.closed = true;
     clearInterval(this.heartbeat);
-    const failure =
-      error instanceof Error
-        ? error
-        : new HpiError("connection_lost", "Daemon connection lost");
-    for (const item of this.pending.values()) {
-      clearTimeout(item.timer);
-      item.reject(
-        item.command === "send"
-          ? this.uncertain(
-              item,
-              "Connection lost after submission may have been accepted",
-            )
-          : failure,
-      );
-    }
-    this.pending.clear();
-    for (const stream of this.streams.values()) stream.end(failure);
+    const failure = error instanceof Error ? error : new HpiError("connection_lost", "Daemon connection lost");
+    for (const entry of [...this.inFlight])
+      entry.fail(entry.write && failure instanceof HpiError && failure.code !== "client_closed" ? entry.write() : failure);
+    this.inFlight.clear();
+    for (const stream of [...this.streams]) stream.end(failure);
     this.streams.clear();
-    for (const prompt of this.prompts.values()) prompt.abort();
+    for (const prompt of this.prompts) prompt.abort();
     this.prompts.clear();
-    this.socket.close();
+    this.agent?.destroy();
   }
   async close(): Promise<void> {
     if (this.closed) return;
-    await this.rpc("unwatch", { all: true }, 1000).catch(() => {});
-    for (const stream of this.streams.values()) stream.end();
+    for (const stream of [...this.streams]) stream.end();
     this.streams.clear();
     this.fail(new HpiError("client_closed", "The SDK client is closed"));
   }
+  readonly health: Client["health"] = () => this.rpc("health", {});
   readonly harnesses: Client["harnesses"] = {
-    start: (ref, options = {}) =>
-      this.rpc("harness.start", { ref, ...options, baseDir: process.cwd() }),
+    start: (ref, options = {}) => this.rpc("harness.start", { ref, ...options, baseDir: process.cwd() }),
     list: () => this.rpc("harness.list", {}),
     stop: (ref) => this.rpc("harness.stop", { ref }),
     destroy: (ref) => this.rpc("harness.destroy", { ref }),
   };
   readonly conversations: Client["conversations"] = {
-    create: (ref, options) =>
-      this.rpc("conversation.create", { ref, ...options }),
+    create: (ref, options) => this.rpc("conversation.create", { ref, ...options }),
     configure: (ref, conversationId, options) =>
       this.rpc("conversation.configure", { ref, conversationId, ...options }),
-    list: (ref, options = {}) =>
-      this.rpc("conversation.list", { ref, ...options }),
+    list: (ref, options = {}) => this.rpc("conversation.list", { ref, ...options }),
   };
-  readonly send: Client["send"] = (
-    ref,
-    conversationId,
-    message,
-    options = {},
-  ) =>
+  readonly send: Client["send"] = (ref, conversationId, message, options = {}) =>
     this.rpc(
       "send",
-      {
-        ref,
-        conversationId,
-        message,
-        ...options,
-        requestId: options.requestId ?? randomUUID(),
-      },
+      { ref, conversationId, message, ...options, requestId: options.requestId ?? randomUUID() },
       options.wait ? 0 : undefined,
     );
   readonly compact: Client["compact"] = (ref, conversationId, options = {}) =>
-    this.rpc(
-      "compact",
-      { ref, conversationId, ...options },
-      options.wait ? 0 : undefined,
-    );
+    this.rpc("compact", { ref, conversationId, ...options }, options.wait ? 0 : undefined);
   readonly abort: Client["abort"] = (ref, conversationId, options = {}) =>
     this.rpc("abort", { ref, conversationId, ...options }, 0);
   readonly watch: Client["watch"] = async (ref, options = {}) => {
-    const subscriptionId = randomUUID();
-    const subscription = new Subscription(
+    const args = { ref, ...options };
+    const connect = async (resume?: string) => {
+      const opened = await this.exchange("watch", args, {
+        accept: "text/event-stream",
+        ...(resume ? { headers: { "last-event-id": resume } } : {}),
+      });
+      if (opened.response.statusCode !== 200) throw await this.failure(opened.response);
+      return opened;
+    };
+    const subscription: Subscription = new Subscription(
+      connect,
       async () => {
-        const page = await this.rpc<{ items: Activity[]; done: boolean }>(
-          "watch.next",
-          { subscriptionId },
-        );
-        if (page.done) this.streams.delete(subscriptionId);
-        return page;
+        if (this.closed) return false;
+        const info = await this.rpc<DaemonInfo>("health", {}, 4000).catch((error: unknown) => {
+          // The daemon is gone: the whole client fails, as when its connection is lost.
+          const lost = new HpiError("connection_lost", "Daemon connection lost; reconnect and subscribe again");
+          this.fail(error instanceof HpiError && error.code === "client_closed" ? error : lost);
+          throw lost;
+        });
+        if (info.instanceId === this.instance) return true;
+        const error = new HpiError("daemon_restarted", "Daemon changed; reconnect and subscribe again");
+        this.fail(error);
+        throw error;
       },
-      async () => {
-        this.streams.delete(subscriptionId);
-        if (!this.closed) await this.rpc("unwatch", { subscriptionId });
-      },
+      (item) => this.streams.delete(item),
     );
-    this.streams.set(subscriptionId, subscription);
+    this.streams.add(subscription);
     try {
-      await this.rpc("watch", { ref, ...options, subscriptionId });
+      await subscription.start();
       return subscription;
     } catch (error) {
-      this.streams.delete(subscriptionId);
       subscription.end();
       throw error;
     }
@@ -423,26 +461,67 @@ export class Connection implements Client {
   readonly models: Client["models"] = {
     list: (options = {}) => this.rpc("models.list", { ...options }),
   };
-  /** Runs a command that may prompt through `interaction`, which a cancel ends on the daemon too. */
+  /**
+   * Runs a sign-in, whose answer is a stream of events: progress for `interaction.notify`, prompts for
+   * `interaction.prompt`, then the result. Aborting `interaction.signal` closes the stream, which cancels it.
+   */
   private async interactive<T>(
     command: "auth.login" | "mcp.add" | "mcp.login",
     args: Record<string, unknown>,
     interaction: AuthInteraction,
   ): Promise<T> {
-    if (interaction.signal?.aborted)
-      throw new HpiError("auth_cancelled", "Authentication cancelled");
-    const id = randomUUID();
-    this.interactions.set(id, interaction);
+    if (interaction.signal?.aborted) throw new HpiError("auth_cancelled", "Authentication cancelled");
+    const { request, response } = await this.exchange(command, args, { accept: "text/event-stream" });
+    if (response.statusCode !== 200) throw await this.failure(response);
+    let cancelled = false;
     const cancel = () => {
-      void this.rpc("auth.cancel", { loginId: id }).catch(() => {});
+      cancelled = true;
+      request.destroy();
     };
     interaction.signal?.addEventListener("abort", cancel, { once: true });
+    const prompts = new Map<string, AbortController>();
+    let loginId = "";
     try {
-      return await this.rpc(command, args, 0, id);
+      for await (const item of events(response)) {
+        const data = item.data as Record<string, unknown>;
+        if (item.event === "login") loginId = String(data.loginId);
+        else if (item.event === "auth") interaction.notify(data as never);
+        else if (item.event === "prompt.cancel") {
+          prompts.get(String(data.promptId))?.abort();
+          prompts.delete(String(data.promptId));
+        } else if (item.event === "prompt") {
+          const promptId = String(data.promptId);
+          const controller = new AbortController();
+          prompts.set(promptId, controller);
+          this.prompts.add(controller);
+          void Promise.resolve()
+            .then(() => interaction.prompt({ ...(data.prompt as AuthPrompt), signal: controller.signal }))
+            .then(
+              (answer) => this.rpc("auth.answer", { loginId, promptId, answer }),
+              () => (controller.signal.aborted ? undefined : this.rpc("auth.cancel", { loginId })),
+            )
+            .catch(() => {})
+            .finally(() => {
+              prompts.delete(promptId);
+              this.prompts.delete(controller);
+            });
+        } else if (item.event === "result") return data as T;
+        else if (item.event === "error") throw errorFrom(data);
+      }
+    } catch (error) {
+      if (!(error instanceof HpiError) || error.code === "protocol_mismatch") {
+        if (cancelled) throw new HpiError("auth_cancelled", "Authentication cancelled");
+        if (this.closed) throw new HpiError("client_closed", "The SDK client is closed");
+      }
+      if (error instanceof HpiError) throw error;
+      throw new HpiError("connection_lost", "The sign-in's connection to the daemon was lost");
     } finally {
-      this.interactions.delete(id);
       interaction.signal?.removeEventListener("abort", cancel);
+      for (const controller of prompts.values()) controller.abort();
     }
+    if (cancelled) throw new HpiError("auth_cancelled", "Authentication cancelled");
+    if (this.closed) throw new HpiError("client_closed", "The SDK client is closed");
+    throw new HpiError("connection_lost", "The sign-in's connection to the daemon was lost");
   }
   readonly mcp: Client["mcp"] = {
     list: (workspace) => this.rpc("mcp.list", { workspace }),
@@ -456,12 +535,17 @@ export class Connection implements Client {
       this.rpc("mcp.reconnect", { workspace, ...(name === undefined ? {} : { name }) }, 0),
   };
 }
+/**
+ * Connects to a daemon: `url`, then `HPI_URL`, then the address the local daemon wrote in this user's runtime
+ * directory.
+ */
 export async function connect(
   options: {
+    url?: string;
     timeoutMs?: number;
   } = {},
 ): Promise<Client> {
-  const client = new Connection(options.timeoutMs);
+  const client = new Connection(options.timeoutMs, options.url === undefined ? {} : { url: options.url });
   try {
     await client.open();
     return client;

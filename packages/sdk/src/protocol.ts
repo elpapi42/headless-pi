@@ -1,88 +1,96 @@
-import type { AuthEvent, ErrorInfo, ExtensionSelection } from "./types.js";
-export const VERSION = 3;
-export const MAX_FRAME_BYTES = 32 * 1024 * 1024;
-export const MAX_QUEUE_BYTES = 32 * 1024 * 1024;
-export const MAX_QUEUE_ITEMS = 1024;
-export const COMMANDS = [
-  "health",
-  "harness.start",
-  "harness.list",
-  "harness.stop",
-  "harness.destroy",
-  "conversation.create",
-  "conversation.configure",
-  "conversation.list",
-  "send",
-  "watch",
-  "unwatch",
-  "watch.next",
-  "compact",
-  "abort",
-  "auth.login",
-  "auth.answer",
-  "auth.cancel",
-  "auth.list",
-  "auth.logout",
-  "models.list",
-  "mcp.list",
-  "mcp.add",
-  "mcp.login",
-  "mcp.logout",
-  "mcp.remove",
-  "mcp.reconnect",
-] as const;
-export type Command = (typeof COMMANDS)[number];
-export type Request = {
-  v: 3;
-  id: string;
-  instance?: string;
-  command: Command;
-  args: Record<string, unknown>;
+import type { ErrorInfo, ExtensionSelection } from "./types.js";
+/** The daemon's default listen address. Clients on the same machine find the address in the runtime directory. */
+export const DEFAULT_LISTEN = "127.0.0.1:24744";
+/** The largest request body the daemon reads. A message is at most 1 MB. */
+export const MAX_BODY_BYTES = 32 * 1024 * 1024;
+/** The largest activity one event or page item carries. */
+export const MAX_EVENT_BYTES = 32 * 1024 * 1024;
+/** The response header naming the daemon instance; a request that names another instance gets `daemon_restarted`. */
+export const INSTANCE_HEADER = "hpi-instance";
+/**
+ * One HTTP route per command, named like the CLI command. Targets go in the query (`harness`, `conversation`,
+ * `workspace`); a `GET` also takes its options there, and a `POST` takes them in a JSON body. `stream` routes answer
+ * with server-sent events.
+ */
+export type Route = {
+  method: "GET" | "POST";
+  path: string;
+  query: readonly string[];
+  body: readonly string[];
+  stream?: true;
 };
-export type Frame =
-  | {
-      v: 3;
-      instance: string;
-      type: "response";
-      id: string;
-      result?: unknown;
-      error?: ErrorInfo;
-    }
-  | {
-      v: 3;
-      instance: string;
-      type: "subscription.ready";
-      subscriptionId: string;
-    }
-  | {
-      v: 3;
-      instance: string;
-      type: "subscription.end";
-      subscriptionId: string;
-      error?: ErrorInfo;
-    }
-  | {
-      v: 3;
-      instance: string;
-      type: "auth.event";
-      id: string;
-      event: AuthEvent;
-    }
-  | {
-      v: 3;
-      instance: string;
-      type: "auth.prompt";
-      id: string;
-      promptId: string;
-      prompt: unknown;
-    }
-  | {
-      v: 3;
-      instance: string;
-      type: "auth.prompt.cancel";
-      id: string;
-      promptId: string;
-    };
+const get = (path: string, query: readonly string[] = []): Route => ({ method: "GET", path, query, body: [] });
+const post = (path: string, query: readonly string[], body: readonly string[] = [], stream?: true): Route => ({
+  method: "POST",
+  path,
+  query,
+  body,
+  ...(stream ? { stream } : {}),
+});
+export const ROUTES = {
+  health: get("/v1/health"),
+  "harness.list": get("/v1/harness/list"),
+  "harness.start": post("/v1/harness/start", [], ["ref", "name", "baseDir"]),
+  "harness.stop": post("/v1/harness/stop", ["harness"]),
+  "harness.destroy": post("/v1/harness/destroy", ["harness"]),
+  "conversation.list": get("/v1/conversation/list", ["harness", "limit", "cursor"]),
+  "conversation.create": post("/v1/conversation/create", ["harness"], ["model", "fork", "at", "extensions", "requestId"]),
+  "conversation.configure": post("/v1/conversation/configure", ["harness", "conversation"], ["extensions", "model"]),
+  send: post("/v1/send", ["harness", "conversation"], ["message", "requestId", "whenBusy", "whenIdle", "wait"]),
+  watch: get("/v1/watch", ["harness", "conversation", "tree", "from", "follow"]),
+  compact: post("/v1/compact", ["harness", "conversation"], ["instructions", "wait"]),
+  abort: post("/v1/abort", ["harness", "conversation"], ["background"]),
+  "models.list": get("/v1/models", ["provider"]),
+  "auth.list": get("/v1/auth/list"),
+  "auth.login": post("/v1/auth/login", [], ["provider", "account"], true),
+  "auth.logout": post("/v1/auth/logout", [], ["provider"]),
+  "auth.answer": post("/v1/auth/answer", [], ["loginId", "promptId", "answer"]),
+  "auth.cancel": post("/v1/auth/cancel", [], ["loginId"]),
+  "mcp.list": get("/v1/mcp/list", ["workspace"]),
+  "mcp.add": post("/v1/mcp/add", ["workspace"], ["name", "server", "login", "device"], true),
+  "mcp.login": post("/v1/mcp/login", ["workspace"], ["name", "device"], true),
+  "mcp.logout": post("/v1/mcp/logout", ["workspace"], ["name"]),
+  "mcp.remove": post("/v1/mcp/remove", ["workspace"], ["name"]),
+  "mcp.reconnect": post("/v1/mcp/reconnect", ["workspace"], ["name"]),
+} as const satisfies Record<string, Route>;
+export type Command = keyof typeof ROUTES;
+/** Query parameters that name a command argument differently: the CLI's `-h` and `-c`. */
+export const QUERY_ARGUMENTS: Record<string, string> = { harness: "ref", conversation: "conversationId" };
+const INTEGER_QUERY = new Set(["conversation", "limit"]);
+const BOOLEAN_QUERY = new Set(["tree", "follow"]);
+/** A query parameter's value as its command argument: integers and booleans are parsed strictly. */
+export function queryValue(name: string, value: string): unknown {
+  if (INTEGER_QUERY.has(name)) {
+    if (!/^[1-9][0-9]{0,15}$/.test(value)) throw new HpiError("invalid_request", `Invalid ${name}`);
+    return Number(value);
+  }
+  if (BOOLEAN_QUERY.has(name)) {
+    if (value !== "true" && value !== "false") throw new HpiError("invalid_request", `${name} must be true or false`);
+    return value === "true";
+  }
+  return value;
+}
+/** The HTTP status of an error. The error's code is what counts; the status follows it. */
+export function statusFor(code: string): number {
+  if (code === "invalid_request" || code === "invalid_cursor" || code.startsWith("invalid_")) return 400;
+  if (code.endsWith("_not_found")) return 404;
+  if (code === "method_not_allowed") return 405;
+  if (code === "request_too_large") return 413;
+  if (code.endsWith("_limit")) return 429;
+  if (
+    [
+      "conversation_busy",
+      "conversation_idle",
+      "harness_stopped",
+      "name_conflict",
+      "daemon_restarted",
+      "auth_in_progress",
+      "subscription_in_use",
+    ].includes(code)
+  )
+    return 409;
+  return 500;
+}
 export class HpiError extends Error {
   constructor(
     public readonly code: string,
@@ -169,42 +177,5 @@ export function extensionSelection(
     ...(selection.remove === undefined
       ? {}
       : { remove: extensionNames(selection.remove, "remove") }),
-  };
-}
-export function encode(value: unknown): Buffer {
-  const buffer = Buffer.from(JSON.stringify(value));
-  if (buffer.length > MAX_FRAME_BYTES)
-    throw new HpiError(
-      "frame_too_large",
-      "Protocol frame exceeds the size limit",
-    );
-  return buffer;
-}
-export function decode(buffer: Buffer): Record<string, unknown> {
-  if (buffer.length > MAX_FRAME_BYTES)
-    throw new HpiError(
-      "frame_too_large",
-      "Protocol frame exceeds the size limit",
-    );
-  try {
-    return record(JSON.parse(buffer.toString("utf8")));
-  } catch {
-    throw new HpiError("invalid_frame", "Invalid JSON protocol frame");
-  }
-}
-export function parseRequest(buffer: Buffer): Request {
-  const value = decode(buffer);
-  if (value.v !== VERSION)
-    throw new HpiError("protocol_mismatch", "Unsupported Headless Pi protocol version");
-  const id = textField(value.id, "request id", 128);
-  if (!COMMANDS.includes(value.command as Command))
-    throw new HpiError("invalid_request", "Unknown command");
-  if (value.instance !== undefined) textField(value.instance, "instance", 128);
-  return {
-    v: VERSION,
-    id,
-    command: value.command as Command,
-    args: record(value.args),
-    instance: value.instance as string | undefined,
   };
 }

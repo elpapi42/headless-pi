@@ -11,6 +11,7 @@ import { createModels, fauxProvider } from "@earendil-works/pi-ai";
 import { Server } from "../../packages/sdk/dist/daemon/server.js";
 import { connect } from "../../packages/sdk/dist/index.js";
 import { mcpServer } from "../../packages/sdk/test/fixtures/mcp-http.mjs";
+import worker from "../../packages/oauth/src/index.js";
 
 const STDIO = fileURLToPath(new URL("../../packages/sdk/test/fixtures/mcp-stdio.mjs", import.meta.url));
 const CLI = fileURLToPath(new URL("../../packages/cli/dist/main.js", import.meta.url));
@@ -149,6 +150,26 @@ test("hpi mcp adds, signs in, lists, reconnects, logs out and removes servers th
   assert.equal((await file()).mcpServers.manual.oauth.clientId, "my-client");
   assert.ok((await file()).mcpServers.manual.oauth.state.tokens.access_token);
   await client.mcp.remove(workspace, "manual");
+
+  // Client ID Metadata Documents: the authorization server resolves Headless Pi's client ID through the published Worker's
+  // code, with one document for servers that send `iss` and one per server for those that do not.
+  for (const iss of [true, false]) {
+    const documented = await mcpServer({ oauth: true, registration: false, iss, tokenLifetime: 1,
+      cimd: (url) => worker.fetch(new Request(url)) });
+    t.after(() => documented.close());
+    const signed = await client.mcp.add(workspace, "documented", { url: documented.url }, person());
+    assert.equal(signed.status, "connected", signed.error);
+    const [document] = documented.documents;
+    assert.equal(documented.documents.length, 1);
+    assert.match(document.client_id, iss ? /^https:\/\/hpi\.elpapi42\.com\/oauth\/client\.json$/ : /^https:\/\/hpi\.elpapi42\.com\/oauth\/[A-Za-z0-9_-]{12}\/client\.json$/);
+    // The client ID is not stored but derived again, so refreshes must use the same one.
+    await new Promise((done) => setTimeout(done, 1100));
+    assert.deepEqual((await client.mcp.reconnect(workspace, "documented")).map((s) => s.status), ["connected"]);
+    assert.ok(documented.refreshed > 0);
+    assert.deepEqual(documented.tokenRequests.map((r) => [r.params.grant_type, r.params.client_id]),
+      [["authorization_code", document.client_id], ...Array(documented.refreshed).fill(["refresh_token", document.client_id])]);
+    await client.mcp.remove(workspace, "documented");
+  }
 
   // A server that answers without a token but publishes OAuth metadata offers sign-in; skipping keeps it open.
   const open = await mcpServer();

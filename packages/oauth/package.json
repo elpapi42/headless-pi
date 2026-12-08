@@ -1,0 +1,12 @@
+{
+  "name": "@elpapi42/headless-pi-oauth",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Cloudflare Worker that publishes Headless Pi's OAuth Client ID Metadata Documents",
+  "license": "MIT",
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "deploy": "wrangler deploy"
+  }
+}

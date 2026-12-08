@@ -1,0 +1,6 @@
+name = "headless-pi-oauth"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+workers_dev = false
+preview_urls = false
+routes = [{ pattern = "hpi.elpapi42.com", custom_domain = true }]

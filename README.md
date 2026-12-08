@@ -25,12 +25,13 @@ npm run test:packages
 
 `npm test` includes real native storage, ZeroMQ, and terminal tests. The terminal test uses Python 3's standard library to create a PTY. The systemd test creates and removes a uniquely named transient user service. It does not replace `hpi.service`. The package test needs network access to install dependencies into temporary, independent projects.
 
-The workspace has two independently packed npm packages:
+The workspace has two independently packed npm packages, and the Worker that publishes Headless Pi's OAuth client documents:
 
 | Directory | Package | Purpose |
 | --- | --- | --- |
 | `packages/sdk` | `@elpapi42/headless-pi-sdk` | Public SDK and private daemon entry |
 | `packages/cli` | `@elpapi42/headless-pi-cli` | Human-first CLI with optional JSON output, built on the SDK |
+| `packages/oauth` | `@elpapi42/headless-pi-oauth` (private) | Cloudflare Worker serving the OAuth Client ID Metadata Documents that MCP sign-in uses, at `https://hpi.elpapi42.com/oauth/` |
 
 These package names are configured locally. No package has been published. Run `npm pack -w @elpapi42/headless-pi-sdk` and `npm pack -w @elpapi42/headless-pi-cli` to create release artifacts. Install the artifacts from a persistent directory before configuring a long-lived service. The unit records absolute Node and SDK paths.
 

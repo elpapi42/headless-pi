@@ -6,3 +6,4 @@ coverage/
 /.hpi/lock.mdb
 /.hpi/harnesses/
 /.hpi/auth/
+.wrangler/

@@ -2,7 +2,11 @@ import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 
 export async function mcpServer({ instructions, oauth = false, registration = true, tokenError = false, clientCredentials = false,
-  clientId = "fixture-client", clientSecret = "SECRET_CLIENT", tokenLifetime = 3600, tokenRedirect, tokenData, tokenDelay = 0, sessions = false } = {}) {
+  clientId = "fixture-client", clientSecret = "SECRET_CLIENT", tokenLifetime = 3600, tokenRedirect, tokenData, tokenDelay = 0, sessions = false,
+  cimd, iss = true } = {}) {
+  // With `cimd`, a function that fetches a client ID URL, the server accepts Client ID Metadata Documents: it resolves
+  // the client ID, checks that the document names itself and lists the redirect URI (on any port), and records it.
+  const documents = [];
   const calls = [];
   // With `sessions`, initialize opens a session and every later request must carry it; expireSessions() forgets them all.
   const liveSessions = new Set();
@@ -36,7 +40,8 @@ export async function mcpServer({ instructions, oauth = false, registration = tr
         return json(200, { issuer: base, authorization_endpoint: `${base}/authorize`, token_endpoint: `${base}/token`,
           ...(registration ? { registration_endpoint: `${base}/register` } : {}), response_types_supported: ["code"],
           grant_types_supported: ["authorization_code", "refresh_token"], token_endpoint_auth_methods_supported: ["none", "client_secret_post"],
-          code_challenge_methods_supported: ["S256"], authorization_response_iss_parameter_supported: true });
+          code_challenge_methods_supported: ["S256"], authorization_response_iss_parameter_supported: iss,
+          ...(cimd ? { client_id_metadata_document_supported: true } : {}) });
       }
       if (url.pathname === "/register") {
         const metadata = JSON.parse(body);
@@ -44,12 +49,20 @@ export async function mcpServer({ instructions, oauth = false, registration = tr
         return json(201, { ...metadata, client_id: `client-${registrations.length}` });
       }
       if (url.pathname === "/authorize") {
+        const client = url.searchParams.get("client_id");
+        if (cimd && client?.startsWith("https://")) {
+          const document = await (await cimd(client)).json();
+          const redirect = new URL(url.searchParams.get("redirect_uri"));
+          redirect.port = "";
+          if (document.client_id !== client || !document.redirect_uris.includes(redirect.href)) return json(400, { error: "invalid_client" });
+          documents.push(document);
+        }
         const code = `code-${grants.size + 1}`;
         grants.set(code, Object.fromEntries(url.searchParams));
         const redirect = new URL(url.searchParams.get("redirect_uri"));
         redirect.searchParams.set("state", url.searchParams.get("state"));
         redirect.searchParams.set("code", code);
-        redirect.searchParams.set("iss", base);
+        if (iss) redirect.searchParams.set("iss", base);
         res.writeHead(302, { location: redirect.href });
         return res.end();
       }
@@ -77,7 +90,8 @@ export async function mcpServer({ instructions, oauth = false, registration = tr
         } else if (params.get("grant_type") === "authorization_code") {
           const grant = grants.get(params.get("code"));
           const challenge = createHash("sha256").update(params.get("code_verifier") ?? "").digest("base64url");
-          if (!grant || challenge !== grant.code_challenge || params.get("redirect_uri") !== grant.redirect_uri)
+          if (!grant || challenge !== grant.code_challenge || params.get("redirect_uri") !== grant.redirect_uri ||
+            params.get("client_id") !== grant.client_id)
             return json(400, { error: "invalid_grant" });
         } else if (params.get("grant_type") === "refresh_token") {
           if (params.get("refresh_token") !== currentRefresh) return json(400, { error: "invalid_grant" });
@@ -138,7 +152,7 @@ export async function mcpServer({ instructions, oauth = false, registration = tr
   await new Promise((done) => server.listen(0, "127.0.0.1", done));
   base = `http://127.0.0.1:${server.address().port}`;
   return {
-    base, url: `${base}/mcp`, calls, requests, registrations, tokenRequests,
+    base, url: `${base}/mcp`, calls, requests, registrations, tokenRequests, documents,
     expireSessions() { liveSessions.clear(); },
     get sessions() { return sessionCount; },
     invalidateToken() { rejected.add(`Bearer SECRET_ACCESS_${issued}`); },

@@ -112,11 +112,11 @@ Each harness:
 - Uses pi-ai for provider configuration and authentication.
 - Recovers unfinished tasks through Pi Durable's persistence mechanisms.
 
-The "<cwd>/.hpi/" directory is reserved for project-local Headless Pi files. It is separate from the daemon's state directory, which defaults to "~/.hpi/". Extension loading from ".hpi/extensions/" and extension defaults in ".hpi/config.json" are supported. Built-in system prompt and skills loading remain out of scope.
+The "<cwd>/.hpi/" directory is reserved for project-local Headless Pi files. It is separate from the daemon's state directory, which defaults to "~/.hpi/". Extension loading from ".hpi/extensions/", settings in ".hpi/config.json", and built-in extensions are supported.
 
-No built-in system prompt, skills loader, or "AGENTS.md" loader is required.
+Headless Pi ships built-in extensions and installs them before the local ones, in a fixed order. Each is an ordinary Durable extension with a registered name. A local extension with the same name replaces a built-in one in its place. Built-in extensions read their workspace files when the harness starts and never fail because an optional file is missing or empty. Each reads its settings from the ".hpi/config.json" key named like it, and only the fields it knows.
 
-Users supply these capabilities through extensions.
+"system-prompt" renders "<cwd>/.hpi/SYSTEM.md" as the untagged "system" section. A missing, empty, whitespace-only, or unreadable file adds nothing.
 
 Extension discovery supports direct files and immediate folders inside ".hpi/extensions/". Supported module suffixes are ".js", ".mjs", ".ts", and ".mts", excluding ".d.ts" and ".d.mts" declarations. A folder's "package.json" can declare "pi.extensions" as an array of explicit relative module paths. This declaration takes precedence, including an empty array that selects no entry points. Without a declaration, select the first available "index.ts", "index.js", "index.mts", or "index.mjs", in that order. Discovery does not recurse into helper folders or expand manifest globs. Entry points import helper modules normally.
 
@@ -134,7 +134,7 @@ Each running harness reads "<cwd>/.hpi/config.json" at startup:
 }
 ```
 
-Names identify registered extensions, not folders. A missing file or omitted "defaultExtensions" enables all installed extensions in discovery/registration order. An empty array enables none by default. An explicit list determines default order. Invalid JSON, unsupported settings, invalid names, and unknown default extension names prevent startup with the configuration path in the error. Editing this file requires a daemon restart. Stopped metadata and history reads do not load extensions or read this file.
+Names identify registered extensions, not folders. A missing file or omitted "defaultExtensions" enables all installed extensions in registration order: built-in ones first, then local ones in discovery order. An empty array enables none by default. An explicit list determines default order. Headless Pi reads only the keys it knows and ignores the rest. Invalid JSON, a top level that is not an object, a known key with the wrong type or value, and unknown default extension names prevent startup with the configuration path and the key in the error. Editing this file requires a daemon restart. Stopped metadata and history reads do not load extensions or read this file.
 
 Conversations support only "extensions: { add?: string[]; remove?: string[] }". They always derive selection from harness defaults. Additions append in supplied order, duplicates disappear, and removal wins if a name appears in both lists. Unknown names are rejected before creating or changing a conversation. Exact conversation extension lists are not supported by Headless Pi's SDK or CLI.
 

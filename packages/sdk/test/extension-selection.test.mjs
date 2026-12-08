@@ -35,12 +35,23 @@ async function fixture(t) {
   };
 }
 
+const BUILTINS = ["system-prompt"];
+
+/** The local extensions a conversation selects; built-in extensions come first when selected, and have no tools. */
 async function selected(runtime, id) {
   const agent = await (await runtime.conversation(id)).agent(context);
-  const names = agent.extensions.map((extension) => extension.name);
+  const all = agent.extensions.map((extension) => extension.name);
+  const names = all.filter((name) => !BUILTINS.includes(name));
+  assert.deepEqual(all.filter((name) => BUILTINS.includes(name)), all.slice(0, all.length - names.length));
   assert.deepEqual(agent.tools.map((tool) => tool.name), names);
-  assert.equal(agent.sections.length, names.length);
+  assert.equal(agent.sections.length, all.length);
   return names;
+}
+
+async function systemSection(runtime, id) {
+  const agent = await (await runtime.conversation(id)).agent(context);
+  const found = agent.sections.find((section) => section.key === "system");
+  return found && { tag: found.tag, text: await found.render({}, context) };
 }
 
 test("defaults use registered names and order, while conversation policies replace, reset, persist and follow defaults", async (t) => {
@@ -166,11 +177,76 @@ test("Config validates only what is read and names the file and key path", async
     assert.ok(error.message.includes(`${path} must be`), error.message);
     return true;
   });
-  rejects(() => config.section("scalar"), "scalar");
-  rejects(() => config.section("other"), "other");
+  config.section("scalar").section("deeper");
+  const notObject = (read, path) => assert.throws(read, (error) => {
+    assert.equal(error.code, "invalid_config");
+    assert.ok(error.message.includes(file) && error.message.includes(`${path} must be an object`), error.message);
+    return true;
+  });
+  notObject(() => config.section("scalar").integer("limit"), "scalar");
+  notObject(() => config.section("other").section("deeper").boolean("on"), "other");
   rejects(() => tool.integer("limit", 5), "tool.limit");
   rejects(() => tool.string("on"), "tool.on");
   rejects(() => tool.boolean("label"), "tool.label");
   rejects(() => tool.names("extra"), "tool.extra");
   rejects(() => tool.section("deep").integer("level"), "tool.deep.level");
+});
+
+test("system-prompt is a built-in extension: SYSTEM.md as the untagged system section, nothing when missing or empty", async (t) => {
+  const f = await fixture(t);
+  const file = join(f.spec.cwd, ".hpi", "SYSTEM.md");
+  const open = async () => {
+    const runtime = await Runtime.open(f.file, f.spec, f.models);
+    t.after(() => runtime.close());
+    const conversation = await runtime.create(f.spec, {model: "faux/faux-1"});
+    const agent = await (await runtime.conversation(conversation.id)).agent(context);
+    assert.deepEqual(agent.extensions.map((extension) => extension.name), ["system-prompt", "alpha", "beta", "optional"]);
+    return systemSection(runtime, conversation.id);
+  };
+  assert.deepEqual(await open(), {tag: false, text: undefined});
+  const prompt = "  You are a careful assistant.\n\n# Rules\n- Be brief.\n";
+  await writeFile(file, prompt);
+  assert.deepEqual(await open(), {tag: false, text: prompt});
+  for (const empty of ["", " \n\t\n"]) {
+    await writeFile(file, empty);
+    assert.deepEqual(await open(), {tag: false, text: undefined});
+  }
+  await rm(file);
+  await mkdir(file);
+  assert.deepEqual(await open(), {tag: false, text: undefined});
+  await rm(file, {recursive: true});
+  await f.config(JSON.stringify({"system-prompt": 5}));
+  await writeFile(file, prompt);
+  assert.deepEqual(await open(), {tag: false, text: prompt});
+});
+
+test("built-in extensions follow selection, and a local extension with the same name replaces one in place", async (t) => {
+  const f = await fixture(t);
+  await writeFile(join(f.spec.cwd, ".hpi", "SYSTEM.md"), "built-in prompt");
+  await f.defaults(["alpha"]);
+  let runtime = await Runtime.open(f.file, f.spec, f.models);
+  try {
+    const off = await runtime.create(f.spec, {model: "faux/faux-1"});
+    assert.equal(await systemSection(runtime, off.id), undefined);
+    const added = await runtime.create(f.spec, {model: "faux/faux-1", extensions: {add: ["system-prompt"]}});
+    assert.deepEqual(await systemSection(runtime, added.id), {tag: false, text: "built-in prompt"});
+  } finally {
+    await runtime.close();
+  }
+  await f.config("{}");
+  await writeFile(join(f.spec.cwd, ".hpi", "extensions", "z.mjs"), `
+    import { section } from "@earendil-works/pi-durable";
+    export default { name: "system-prompt", sections: [section("system", () => "local prompt", { tag: false })] };
+  `);
+  runtime = await Runtime.open(f.file, f.spec, f.models);
+  try {
+    const conversation = await runtime.create(f.spec, {model: "faux/faux-1"});
+    const agent = await (await runtime.conversation(conversation.id)).agent(context);
+    assert.deepEqual(agent.extensions.map((extension) => extension.name), ["system-prompt", "alpha", "beta", "optional"]);
+    assert.deepEqual(await systemSection(runtime, conversation.id), {tag: false, text: "local prompt"});
+    const removed = await runtime.create(f.spec, {model: "faux/faux-1", extensions: {remove: ["system-prompt"]}});
+    assert.equal(await systemSection(runtime, removed.id), undefined);
+  } finally {
+    await runtime.close();
+  }
 });

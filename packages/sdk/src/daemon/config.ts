@@ -5,11 +5,12 @@ import { HpiError } from "../protocol.js";
 /**
  * The workspace's `.hpi/config.json`. A key is validated only when it is read,
  * so keys and fields nothing reads are ignored. Absent keys return undefined.
+ * A section is checked to be an object only when one of its fields is read.
  */
 export class Config {
   private constructor(
     readonly file: string,
-    private readonly values: Record<string, unknown>,
+    private readonly value: () => unknown,
     private readonly path: string,
   ) {}
 
@@ -20,7 +21,7 @@ export class Config {
       source = await readFile(file, "utf8");
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT")
-        return new Config(file, {}, "");
+        return new Config(file, () => ({}), "");
       throw new HpiError("invalid_config", `Cannot read ${file}: ${String(error)}`);
     }
     let values: unknown;
@@ -31,33 +32,30 @@ export class Config {
     }
     if (!isObject(values))
       throw new HpiError("invalid_config", `Invalid ${file}: must be a JSON object`);
-    return new Config(file, values, "");
+    return new Config(file, () => values, "");
   }
 
-  /** A nested section. Absent: an empty section. Present but not an object: invalid. */
+  /** A nested section. Absent: an empty section. Not an object: invalid once one of its fields is read. */
   section(key: string): Config {
-    const value = this.values[key];
-    if (value === undefined) return new Config(this.file, {}, this.at(key));
-    if (!isObject(value)) throw this.invalid(key, "an object");
-    return new Config(this.file, value, this.at(key));
+    return new Config(this.file, () => this.get(key), this.at(key));
   }
 
   string(key: string): string | undefined {
-    const value = this.values[key];
+    const value = this.get(key);
     if (value === undefined) return undefined;
     if (!isText(value)) throw this.invalid(key, "a non-empty string");
     return value;
   }
 
   boolean(key: string): boolean | undefined {
-    const value = this.values[key];
+    const value = this.get(key);
     if (value === undefined) return undefined;
     if (typeof value !== "boolean") throw this.invalid(key, "true or false");
     return value;
   }
 
   integer(key: string, min = 0, max = Number.MAX_SAFE_INTEGER): number | undefined {
-    const value = this.values[key];
+    const value = this.get(key);
     if (value === undefined) return undefined;
     if (typeof value !== "number" || !Number.isInteger(value) || value < min || value > max)
       throw this.invalid(key, `an integer from ${min} to ${max}`);
@@ -66,7 +64,7 @@ export class Config {
 
   /** A list of extension names, deduplicated in order. */
   names(key: string): string[] | undefined {
-    const value = this.values[key];
+    const value = this.get(key);
     if (value === undefined) return undefined;
     if (!Array.isArray(value) || !value.every((item) => isText(item, 1024)))
       throw this.invalid(key, "an array of extension names");
@@ -79,6 +77,14 @@ export class Config {
       "invalid_config",
       `Invalid ${this.file}: ${this.at(key)} must be ${expected}`,
     );
+  }
+
+  private get(key: string): unknown {
+    const value = this.value();
+    if (value === undefined) return undefined;
+    if (!isObject(value))
+      throw new HpiError("invalid_config", `Invalid ${this.file}: ${this.path} must be an object`);
+    return value[key];
   }
 
   private at(key: string): string {

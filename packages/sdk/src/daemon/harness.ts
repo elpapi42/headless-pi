@@ -32,6 +32,7 @@ import { extensionSelection, idField, HpiError, textField } from "../protocol.js
 import { Activities } from "./activities.js";
 import { ActivityCapture } from "./activity-capture.js";
 import { ActivityStore } from "./activity-store.js";
+import { builtins } from "./builtins/index.js";
 import { Config } from "./config.js";
 import { discoverExtensions } from "./extensions.js";
 
@@ -139,6 +140,19 @@ export class Runtime {
       });
       try {
         const config = await Config.read(spec.cwd);
+        for (const builtin of builtins) {
+          let extension: Extension;
+          try {
+            extension = await builtin.create(spec.cwd, config.section(builtin.name));
+          } catch (error) {
+            if (error instanceof HpiError) throw error;
+            throw new HpiError(
+              "invalid_extension",
+              `Built-in extension ${builtin.name}: ${String(error)}`,
+            );
+          }
+          registry.install(extension);
+        }
         const directory = join(spec.cwd, ".hpi", "extensions");
         for (const file of await discoverExtensions(directory)) {
           try {

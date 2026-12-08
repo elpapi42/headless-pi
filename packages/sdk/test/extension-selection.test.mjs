@@ -37,7 +37,7 @@ async function fixture(t) {
 
 const BUILTINS = ["system-prompt", "workspace-agents", "skills", "coding-tools"];
 const BUILTIN_TOOLS = ["skill", "read", "write", "edit", "bash"];
-const BUILTIN_SECTIONS = ["system", "agents", "skills"];
+const BUILTIN_SECTIONS = ["system", "agents", "skills", "coding-tools"];
 
 /** The local extensions a conversation selects; built-in extensions come first when selected, and have no tools. */
 async function selected(runtime, id) {

@@ -95,7 +95,7 @@ test("skills is a built-in extension: the tagged skills section and the skill to
   ({ agent } = await open(t, w.cwd));
   const section = agent.sections.find((section) => section.key === "skills");
   assert.equal(section.tag, undefined);
-  assert.equal(await section.render({}, context), "- pdf: Read, fill, merge and split PDF files.\n- release-notes: Write release notes.");
+  assert.ok((await section.render({}, context)).startsWith("- pdf: Read, fill, merge and split PDF files.\n- release-notes: Write release notes.\n\n- skill("));
   const tool = agent.tools.find((tool) => tool.name === "skill");
   assert.equal(tool.description, "Load a skill by name. Returns the skill's folder and its SKILL.md.");
 

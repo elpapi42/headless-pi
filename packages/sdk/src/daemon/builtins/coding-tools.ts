@@ -1,4 +1,4 @@
-import { defineExtension, hook, ToolTask } from "@earendil-works/pi-durable";
+import { defineExtension, hook, section, ToolTask } from "@earendil-works/pi-durable";
 import type { Context } from "@earendil-works/chord/context";
 import type { ToolExecutionResult, ToolHookCall, ToolRegistration } from "@earendil-works/pi-durable";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
@@ -7,6 +7,7 @@ import type { ImageProcessor } from "@earendil-works/pi-durable/tools";
 import { createCodingTools } from "@earendil-works/pi-durable/tools";
 import { withCallers } from "./callers.js";
 import type { BuiltinExtension } from "./index.js";
+import { toolList } from "./tool-list.js";
 
 /** The most bytes of a file `read` gives a script whole, unless `maxScriptRead` says otherwise. */
 export const DEFAULT_MAX_SCRIPT_READ = 1024 * 1024;
@@ -28,21 +29,26 @@ let images: Promise<ImageProcessor> | undefined;
  * Pi Durable's coding tools (`read`, `write`, `edit`, `bash`, and whatever upstream adds), with images prepared by
  * pi-images, and `read` changed for scripts only: a read of a whole text file gives a program calling the tool the
  * whole file, up to `maxScriptRead` bytes, while the model still gets upstream's page. Past the limit, a script's call
- * fails instead of returning part of the file. Settings: `callers`, `maxScriptRead`.
+ * fails instead of returning part of the file. The tagged `coding-tools` section describes the tools. Settings:
+ * `callers`, `maxScriptRead`, and `describeTools: false`, which leaves the section out.
  */
 export const codingTools: BuiltinExtension = {
   name: "coding-tools",
   async create(_workspace, config) {
     const callers = config.callers("callers");
     const limit = config.integer("maxScriptRead", PAGE_BYTES) ?? DEFAULT_MAX_SCRIPT_READ;
+    const describeTools = config.boolean("describeTools") ?? true;
     images ??= createNodePiImages();
     const upstream = createCodingTools({ images: await images });
     const tools = (upstream.tools ?? []).map((tool) =>
       tool.name === "read" ? wholeForScripts(tool as ToolRegistration, limit) : tool,
     );
+    const registered = withCallers(tools as ToolRegistration[], callers);
+    const text = describeTools ? toolList(registered) : undefined;
     return defineExtension({
       name: "coding-tools",
-      tools: withCallers(tools as ToolRegistration[], callers),
+      tools: registered,
+      sections: text === undefined ? [] : [section("coding-tools", () => text)],
       hooks: [hook(ToolTask, { afterTool: (call, result) => refuseTooLarge(call, result, limit) })],
     });
   },

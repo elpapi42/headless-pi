@@ -1,5 +1,6 @@
 import type { Extension } from "@earendil-works/pi-durable";
 import type { Config } from "../config.js";
+import { skills } from "./skills.js";
 import { systemPrompt } from "./system-prompt.js";
 import { workspaceAgents } from "./workspace-agents.js";
 
@@ -17,4 +18,4 @@ export interface BuiltinExtension {
   create(workspace: string, config: Config): Extension | Promise<Extension>;
 }
 
-export const builtins: readonly BuiltinExtension[] = [systemPrompt, workspaceAgents];
+export const builtins: readonly BuiltinExtension[] = [systemPrompt, workspaceAgents, skills];

@@ -198,6 +198,9 @@ Headless Pi ships extensions of its own. They install before the workspace's loc
 | --- | --- |
 | `system-prompt` | `<cwd>/.hpi/SYSTEM.md` as the untagged `system` prompt section. A missing, empty, or unreadable file adds nothing. |
 | `workspace-agents` | `<cwd>/AGENTS.md`, at the workspace root, as the tagged `agents` prompt section. A missing, empty, or unreadable file adds nothing. |
+| `skills` | The skills in `<cwd>/.hpi/skills/` as the tagged `skills` prompt section, one `- name: description` line each, and the `skill` tool, which returns a skill's folder and its `SKILL.md`. Without skills it adds neither. |
+
+A skill is a folder with a `SKILL.md` that starts with YAML frontmatter: `description` is required, `name` defaults to the folder's name, and other fields are ignored. Skills are found recursively, through symlinks, skipping `.git` and `node_modules`; a folder with a `SKILL.md` is not searched further. A skill without valid frontmatter or a description, or whose name an earlier skill took, is skipped with a warning line on the daemon's stderr. The `skill` tool reads `SKILL.md` when called, so edits to a skill's text apply without a restart; adding, removing, or renaming a skill needs one.
 
 Built-in extensions read their files when the harness starts; restart the daemon after editing them. Each one reads its settings from the key in `.hpi/config.json` that has its name, and only the fields it knows. They are selected like any other extension: with no `defaultExtensions` every one is enabled, and conversations add or remove them by name. A local extension with the same name replaces a built-in one in its place, so a workspace can change how any of them works.
 

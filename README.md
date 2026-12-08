@@ -96,7 +96,7 @@ export default {
 };
 ```
 
-Headless Pi also ships built-in extensions, installed before the local ones. `system-prompt` adds `<cwd>/.hpi/SYSTEM.md` as the system prompt, and `workspace-agents` adds the workspace's `AGENTS.md`; each adds nothing when its file is missing or empty. A local extension with the same name replaces a built-in one. See [built-in extensions](packages/sdk/README.md#built-in-extensions). Extensions share the daemon process. A blocking or fatal extension can affect every harness. Restart the daemon after editing extension code because Node caches imported modules.
+Headless Pi also ships built-in extensions, installed before the local ones. `system-prompt` adds `<cwd>/.hpi/SYSTEM.md` as the system prompt, `workspace-agents` adds the workspace's `AGENTS.md`, and `skills` lists the skills in `<cwd>/.hpi/skills/` and brings the `skill` tool that loads one. Each adds nothing when its files are missing or empty. A local extension with the same name replaces a built-in one. See [built-in extensions](packages/sdk/README.md#built-in-extensions). Extensions share the daemon process. A blocking or fatal extension can affect every harness. Restart the daemon after editing extension code because Node caches imported modules.
 
 Set ordered harness defaults in `<cwd>/.hpi/config.json`:
 

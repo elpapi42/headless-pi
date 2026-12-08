@@ -197,6 +197,7 @@ Headless Pi ships extensions of its own. They install before the workspace's loc
 | Name | What it adds |
 | --- | --- |
 | `system-prompt` | `<cwd>/.hpi/SYSTEM.md` as the untagged `system` prompt section. A missing, empty, or unreadable file adds nothing. |
+| `workspace-agents` | `<cwd>/AGENTS.md`, at the workspace root, as the tagged `agents` prompt section. A missing, empty, or unreadable file adds nothing. |
 
 Built-in extensions read their files when the harness starts; restart the daemon after editing them. Each one reads its settings from the key in `.hpi/config.json` that has its name, and only the fields it knows. They are selected like any other extension: with no `defaultExtensions` every one is enabled, and conversations add or remove them by name. A local extension with the same name replaces a built-in one in its place, so a workspace can change how any of them works.
 

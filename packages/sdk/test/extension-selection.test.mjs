@@ -35,7 +35,7 @@ async function fixture(t) {
   };
 }
 
-const BUILTINS = ["system-prompt"];
+const BUILTINS = ["system-prompt", "workspace-agents"];
 
 /** The local extensions a conversation selects; built-in extensions come first when selected, and have no tools. */
 async function selected(runtime, id) {
@@ -48,11 +48,12 @@ async function selected(runtime, id) {
   return names;
 }
 
-async function systemSection(runtime, id) {
+async function promptSection(runtime, id, key) {
   const agent = await (await runtime.conversation(id)).agent(context);
-  const found = agent.sections.find((section) => section.key === "system");
+  const found = agent.sections.find((section) => section.key === key);
   return found && { tag: found.tag, text: await found.render({}, context) };
 }
+const systemSection = (runtime, id) => promptSection(runtime, id, "system");
 
 test("defaults use registered names and order, while conversation policies replace, reset, persist and follow defaults", async (t) => {
   const f = await fixture(t);
@@ -200,7 +201,7 @@ test("system-prompt is a built-in extension: SYSTEM.md as the untagged system se
     t.after(() => runtime.close());
     const conversation = await runtime.create(f.spec, {model: "faux/faux-1"});
     const agent = await (await runtime.conversation(conversation.id)).agent(context);
-    assert.deepEqual(agent.extensions.map((extension) => extension.name), ["system-prompt", "alpha", "beta", "optional"]);
+    assert.deepEqual(agent.extensions.map((extension) => extension.name), ["system-prompt", "workspace-agents", "alpha", "beta", "optional"]);
     return systemSection(runtime, conversation.id);
   };
   assert.deepEqual(await open(), {tag: false, text: undefined});
@@ -242,11 +243,42 @@ test("built-in extensions follow selection, and a local extension with the same 
   try {
     const conversation = await runtime.create(f.spec, {model: "faux/faux-1"});
     const agent = await (await runtime.conversation(conversation.id)).agent(context);
-    assert.deepEqual(agent.extensions.map((extension) => extension.name), ["system-prompt", "alpha", "beta", "optional"]);
+    assert.deepEqual(agent.extensions.map((extension) => extension.name), ["system-prompt", "workspace-agents", "alpha", "beta", "optional"]);
     assert.deepEqual(await systemSection(runtime, conversation.id), {tag: false, text: "local prompt"});
     const removed = await runtime.create(f.spec, {model: "faux/faux-1", extensions: {remove: ["system-prompt"]}});
     assert.equal(await systemSection(runtime, removed.id), undefined);
   } finally {
     await runtime.close();
   }
+});
+
+test("workspace-agents is a built-in extension: the workspace's AGENTS.md as the tagged agents section, nothing when missing or empty", async (t) => {
+  const f = await fixture(t);
+  const file = join(f.spec.cwd, "AGENTS.md");
+  const open = async () => {
+    const runtime = await Runtime.open(f.file, f.spec, f.models);
+    t.after(() => runtime.close());
+    const conversation = await runtime.create(f.spec, {model: "faux/faux-1"});
+    return promptSection(runtime, conversation.id, "agents");
+  };
+  assert.deepEqual(await open(), {tag: undefined, text: undefined});
+  const instructions = "# Conventions\n\nRun the tests before you commit.\n";
+  await writeFile(file, instructions);
+  assert.deepEqual(await open(), {tag: undefined, text: instructions});
+  for (const empty of ["", "\n  \n"]) {
+    await writeFile(file, empty);
+    assert.deepEqual(await open(), {tag: undefined, text: undefined});
+  }
+  await rm(file);
+  await mkdir(file);
+  assert.deepEqual(await open(), {tag: undefined, text: undefined});
+  await rm(file, {recursive: true});
+  await writeFile(join(f.spec.cwd, ".hpi", "AGENTS.md"), "not the workspace's");
+  await f.config(JSON.stringify({"workspace-agents": "anything"}));
+  assert.deepEqual(await open(), {tag: undefined, text: undefined});
+  await writeFile(file, instructions);
+  const runtime = await Runtime.open(f.file, f.spec, f.models);
+  t.after(() => runtime.close());
+  const removed = await runtime.create(f.spec, {model: "faux/faux-1", extensions: {remove: ["workspace-agents"]}});
+  assert.equal(await promptSection(runtime, removed.id, "agents"), undefined);
 });

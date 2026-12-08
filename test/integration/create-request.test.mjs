@@ -10,6 +10,15 @@ import { createModels, fauxProvider } from "@earendil-works/pi-ai";
 import { Server } from "../../packages/sdk/dist/daemon/server.js";
 import { connect } from "../../packages/sdk/dist/index.js";
 
+async function eventually(predicate, timeout = 5000) {
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    if (await predicate()) return;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.fail("Condition did not become true");
+}
+
 test("creation receipts survive lost replies, concurrent clients, and daemon restart", { timeout: 30000 }, async () => {
   const dir = await mkdtemp(join(tmpdir(), "hpi-create-request-"));
   const previous = process.env.XDG_RUNTIME_DIR;
@@ -35,6 +44,8 @@ test("creation receipts survive lost replies, concurrent clients, and daemon res
     assert.equal((await a.conversations.list(h.id)).items.length, 2);
     await a.close(); await b.close(); await server.close();
     server = await Server.open(join(dir, "state"), { models }); a = await connect();
+    // The restarted daemon starts the harness in the background; a request before then is refused as not ready.
+    await eventually(async () => (await a.harnesses.list())[0].actual === "running");
     assert.equal((await a.conversations.create(h.id, options)).id, one.id);
     assert.equal((await a.conversations.create(h.id, { ...options, requestId: "lost" })).id, recovered.id);
     assert.equal((await a.conversations.list(h.id)).items.length, 2);

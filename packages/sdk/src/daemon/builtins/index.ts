@@ -1,6 +1,7 @@
 import type { Extension } from "@earendil-works/pi-durable";
 import type { Config } from "../config.js";
 import { systemPrompt } from "./system-prompt.js";
+import { workspaceAgents } from "./workspace-agents.js";
 
 /**
  * An extension that ships with Headless Pi. Built-in extensions are installed before the workspace's local
@@ -16,4 +17,4 @@ export interface BuiltinExtension {
   create(workspace: string, config: Config): Extension | Promise<Extension>;
 }
 
-export const builtins: readonly BuiltinExtension[] = [systemPrompt];
+export const builtins: readonly BuiltinExtension[] = [systemPrompt, workspaceAgents];

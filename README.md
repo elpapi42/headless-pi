@@ -96,12 +96,12 @@ export default {
 };
 ```
 
-Headless Pi also ships built-in extensions, installed before the local ones. `system-prompt` adds `<cwd>/.hpi/SYSTEM.md` as the system prompt, `workspace-agents` adds the workspace's `AGENTS.md`, `skills` lists the skills in `<cwd>/.hpi/skills/` and brings the `skill` tool that loads one, and `coding-tools` brings Pi Durable's `read`, `write`, `edit`, and `bash`. Each adds nothing when its files are missing or empty. A local extension with the same name replaces a built-in one. See [built-in extensions](packages/sdk/README.md#built-in-extensions). Extensions share the daemon process. A blocking or fatal extension can affect every harness. Restart the daemon after editing extension code because Node caches imported modules.
+Headless Pi also ships built-in extensions, installed before the local ones. `system-prompt` adds `<cwd>/.hpi/SYSTEM.md` as the system prompt, `workspace-agents` adds the workspace's `AGENTS.md`, `skills` lists the skills in `<cwd>/.hpi/skills/` and brings the `skill` tool that loads one, `coding-tools` brings Pi Durable's `read`, `write`, `edit`, and `bash`, and `codemode` brings Pi Durable's code mode tool, whose scripts call the other tools, with a section on working in scripts. Each adds nothing when its files are missing or empty. A local extension with the same name replaces a built-in one. See [built-in extensions](packages/sdk/README.md#built-in-extensions). Extensions share the daemon process. A blocking or fatal extension can affect every harness. Restart the daemon after editing extension code because Node caches imported modules.
 
 Set ordered harness defaults in `<cwd>/.hpi/config.json`:
 
 ```json
-{"defaultExtensions": ["system-prompt", "codemode", "coding-tools"]}
+{"defaultExtensions": ["system-prompt", "coding-tools", "codemode"]}
 ```
 
 Values are registered extension names, not folder names. Missing configuration enables all installed extensions; an empty array enables none by default. Invalid configuration and unknown names fail startup. Restart the daemon after changing the file. Headless Pi still imports every discovered module, including extensions omitted from defaults.

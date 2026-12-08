@@ -1,5 +1,6 @@
 import type { Extension } from "@earendil-works/pi-durable";
 import type { Config } from "../config.js";
+import { codemode } from "./codemode.js";
 import { codingTools } from "./coding-tools.js";
 import { skills } from "./skills.js";
 import { systemPrompt } from "./system-prompt.js";
@@ -19,4 +20,4 @@ export interface BuiltinExtension {
   create(workspace: string, config: Config): Extension | Promise<Extension>;
 }
 
-export const builtins: readonly BuiltinExtension[] = [systemPrompt, workspaceAgents, skills, codingTools];
+export const builtins: readonly BuiltinExtension[] = [systemPrompt, workspaceAgents, skills, codingTools, codemode];

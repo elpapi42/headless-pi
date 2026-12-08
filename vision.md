@@ -126,6 +126,8 @@ Each extension describes its own tools in its prompt sections when it needs to; 
 
 "coding-tools" brings Pi Durable's coding tools as they are, built with "createCodingTools()" and an image processor (pi-images in a worker thread), so new and changed upstream tools arrive with a Pi Durable update. Only "read" changes: a call by another tool, such as a code mode script, of a whole text file (no "offset" or "limit") gives the whole file as the tool's value, up to "maxScriptRead" bytes (default 1 MB, at least 50 KB), while the model's own calls keep Pi Durable's page and note. Past the limit, an "afterTool" hook turns a nested call into an error naming the file's size; the model's call is unchanged. "read"'s description ends with "Scripts receive the whole file, up to <limit>."
 
+"codemode" brings Pi Durable's code mode extension, built with "createCodemodeExtension()" and the QuickJS worker sandbox of "@earendil-works/pi-codemode", with its "models" (classify, generateImages, the catalog), so upstream changes to scripts arrive with a Pi Durable update. Two things change: Pi Durable's "codemode" section, which lists tool declarations, is replaced by a tagged "codemode" section of guidance on working in scripts (round trips, finding tools, what a script can do), and the two passages of the tool's description that point at that list are rewritten. "guidance": false leaves the section out. When Pi Durable rewrites those passages, nothing is replaced and the tests fail.
+
 A built-in extension that brings tools reads "callers" from its section of ".hpi/config.json" and gives it to all of its tools: a non-empty array of "model" and "tools", as Pi Durable defines it. Unset leaves the tools callable by both. Any other value prevents startup with the file path and the key. Extensions without tools do not read it.
 
 Extension discovery supports direct files and immediate folders inside ".hpi/extensions/". Supported module suffixes are ".js", ".mjs", ".ts", and ".mts", excluding ".d.ts" and ".d.mts" declarations. A folder's "package.json" can declare "pi.extensions" as an array of explicit relative module paths. This declaration takes precedence, including an empty array that selects no entry points. Without a declaration, select the first available "index.ts", "index.js", "index.mts", or "index.mjs", in that order. Discovery does not recurse into helper folders or expand manifest globs. Entry points import helper modules normally.
@@ -140,7 +142,7 @@ Each running harness reads "<cwd>/.hpi/config.json" at startup:
 
 ```json
 {
-  "defaultExtensions": ["system-prompt", "workspace-agents", "skills", "codemode", "coding-tools"]
+  "defaultExtensions": ["system-prompt", "workspace-agents", "skills", "coding-tools", "codemode"]
 }
 ```
 

@@ -187,7 +187,7 @@ test("coding-tools brings upstream's tools, works in the workspace, and follows 
     const created = await runtime.create(spec, { model: "faux/faux-1" });
     return (await runtime.conversation(created.id)).agent(context);
   };
-  const names = (tools) => tools.map((tool) => tool.name).filter((name) => name !== "probe");
+  const names = (tools) => tools.map((tool) => tool.name).filter((name) => name !== "probe" && !name.startsWith("codemode") && !name.startsWith("pi.codemode."));
   let agent = await open();
   assert.deepEqual(new Set(names(agent.tools)), new Set(["read", "write", "edit", "bash"]));
   assert.match(agent.tools.find((tool) => tool.name === "read").description, /Scripts receive the whole file, up to 1 MB\.$/);
@@ -213,5 +213,5 @@ test("a local extension named coding-tools replaces the built-in one", async (t)
   t.after(() => runtime.close());
   const created = await runtime.create(spec, { model: "faux/faux-1" });
   const agent = await (await runtime.conversation(created.id)).agent(context);
-  assert.deepEqual(agent.tools.map((tool) => tool.name), ["probe"]);
+  assert.deepEqual(agent.tools.map((tool) => tool.name), ["codemode", "probe"]);
 });

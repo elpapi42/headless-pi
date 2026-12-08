@@ -200,6 +200,7 @@ Headless Pi ships extensions of its own. They install before the workspace's loc
 | `workspace-agents` | `<cwd>/AGENTS.md`, at the workspace root, as the tagged `agents` prompt section. A missing, empty, or unreadable file adds nothing. | |
 | `skills` | The skills in `<cwd>/.hpi/skills/` as the tagged `skills` prompt section, one `- name: description` line each, and the `skill` tool, which returns a skill's folder and its `SKILL.md`. Without skills it adds neither. | `callers`, `describeTools` |
 | `coding-tools` | Pi Durable's coding tools: `read`, `write`, `edit`, `bash`, and any tool it adds later. `read` prepares images with pi-images. A script that reads a whole text file gets all of it, up to `maxScriptRead`, while the model still gets the first page. Its tools are described in the tagged `coding-tools` section. | `callers`, `maxScriptRead`, `describeTools` |
+| `codemode` | Pi Durable's `codemode` tool, which runs JavaScript in a QuickJS sandbox (a worker thread) that calls the conversation's tools as `tools.<name>(args)`, and the `models` scripts use to call classifier and image models. Instead of Pi Durable's list of tool declarations, it adds the tagged `codemode` section: how to work in scripts and find tools. | `guidance` |
 
 A skill is a folder with a `SKILL.md` that starts with YAML frontmatter: `description` is required, `name` defaults to the folder's name, and other fields are ignored. Skills are found recursively, through symlinks, skipping `.git` and `node_modules`; a folder with a `SKILL.md` is not searched further. A skill without valid frontmatter or a description, or whose name an earlier skill took, is skipped with a warning line on the daemon's stderr. The `skill` tool reads `SKILL.md` when called, so edits to a skill's text apply without a restart; adding, removing, or renaming a skill needs one.
 
@@ -209,6 +210,8 @@ A built-in extension with tools describes them in its own section, generated fro
 
 `coding-tools` takes its tools from Pi Durable and changes only `read`. When the model calls `read`, it gets Pi Durable's result: at most 2000 lines or 50 KB, with a note on where to continue. When another tool calls it, such as a code mode script, and reads a text file without `offset` or `limit`, its value is the whole file, up to `maxScriptRead` bytes (default 1 MB, at least 50 KB); past that the call fails with the file's size, so a script never mistakes part of a file for all of it. `read`'s description ends with "Scripts receive the whole file, up to 1 MB.", with the configured size. Images are turned upright, converted, and shrunk to the model's limits by pi-images, in a worker thread that exits when idle.
 
+`codemode` is Pi Durable's code mode extension as it is, with one change: its section listing the declarations of the tools scripts can call is replaced by guidance on working in scripts, since each extension describes its own tools. The two passages of the tool's description that point at that list are rewritten (scripts find the tools the prompt leaves out with `ALL_TOOLS`, `searchTools`, and `describeTool`). `guidance: false` leaves the section out, for a workspace that writes its own. Scripts choose a classifier or image model per call, by provider and id, from the daemon's model catalog; its credentials are the ones of `hpi auth login <provider>`, or the provider's API key variable in the daemon's environment. A call to a model without credentials resolves with `stopReason: "error"` and a message. At most 4 model calls of one script run at once, a limit of Pi Durable.
+
 Built-in extensions read their files when the harness starts; restart the daemon after editing them. Each one reads its settings from the key in `.hpi/config.json` that has its name, and only the fields it knows. They are selected like any other extension: with no `defaultExtensions` every one is enabled, and conversations add or remove them by name. A local extension with the same name replaces a built-in one in its place, so a workspace can change how any of them works.
 
 ## Extension selection
@@ -217,7 +220,7 @@ Set harness defaults in `<cwd>/.hpi/config.json`, using registered extension nam
 
 ```json
 {
-  "defaultExtensions": ["system-prompt", "workspace-agents", "skills", "codemode", "coding-tools"]
+  "defaultExtensions": ["system-prompt", "workspace-agents", "skills", "coding-tools", "codemode"]
 }
 ```
 

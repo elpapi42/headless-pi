@@ -126,7 +126,7 @@ test("a local extension named skills replaces the built-in one", async (t) => {
     export default { name: "skills", sections: [section("skills", () => "local list")] };
   `);
   const { agent } = await open(t, w.cwd);
-  assert.deepEqual(agent.extensions.map((extension) => extension.name), ["system-prompt", "workspace-agents", "skills"]);
+  assert.deepEqual(agent.extensions.map((extension) => extension.name), ["system-prompt", "workspace-agents", "skills", "coding-tools"]);
   assert.equal(await agent.sections.find((section) => section.key === "skills").render({}, context), "local list");
   assert.equal(agent.tools.find((tool) => tool.name === "skill"), undefined);
 });

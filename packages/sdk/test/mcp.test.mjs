@@ -230,3 +230,24 @@ test("the probe sends again a request that got no answer, and says why when the 
   const never = () => Promise.reject(dropped());
   assert.deepEqual(await probe(entry, signal, never), { kind: "failed", error: "Server remote did not answer: fetch failed (UND_ERR_SOCKET)" });
 });
+
+test("the section adds a server's description to its line and its instructions after the list, cut at 4 KB", async (t) => {
+  const tracker = await fixture(t, { description: "Find and manage\n  fictional issues.", instructions: "Send real newlines, not \\n." });
+  const notes = await fixture(t, { instructions: `${"é".repeat(3000)}TAIL` });
+  const cwd = await workspace(t, {
+    tracker: { url: tracker.url },
+    notes: { url: notes.url },
+    broken: { url: `${tracker.base}/broken-missing` },
+  });
+  const { agent: resolve } = await open(t, cwd);
+  const text = await section(await resolve());
+  const [list, ...blocks] = text.split("\n\n### ");
+  assert.match(list, /^- `tracker` \(`mcp__tracker__`, 4 tools\): fixture\. Find and manage fictional issues\.$/m);
+  assert.match(list, /^- `notes` \(`mcp__notes__`, 4 tools\): fixture$/m);
+  assert.match(list, /^- `broken` \(`mcp__broken__`\): not connected, failed$/m);
+  assert.deepEqual(blocks.map((b) => b.split("\n")[0]), ["Instructions from `notes`", "Instructions from `tracker`"]);
+  assert.equal(blocks[1], "Instructions from `tracker`\n\nSend real newlines, not \\n.");
+  const cut = blocks[0].split("\n\n")[1];
+  assert.equal(cut, "é".repeat(2048));
+  assert.ok(blocks[0].endsWith("\n\n(Cut: the server's instructions are longer than 4 KB.)"));
+});

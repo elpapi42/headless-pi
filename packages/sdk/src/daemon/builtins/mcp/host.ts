@@ -59,8 +59,30 @@ interface State {
   error?: string;
   tools: Tool[];
   title?: string;
+  /** The server's one-line description and its instructions for the model, from `initialize`. */
+  description?: string;
+  instructions?: string;
   attempts: number;
   retry?: NodeJS.Timeout;
+}
+
+/** The longest description on a server's line, in characters, and the most of a server's instructions, in bytes. */
+const DESCRIPTION_MAX = 300;
+const INSTRUCTIONS_MAX_BYTES = 4096;
+
+function oneLine(text: string, max: number): string | undefined {
+  const line = text.replace(/\s+/g, " ").trim();
+  if (!line) return undefined;
+  return line.length <= max ? line : `${line.slice(0, max - 1).trimEnd()}…`;
+}
+
+/** `text` up to `max` UTF-8 bytes, cut at a character, with a note when cut. */
+function cut(text: string, max: number): string {
+  if (Buffer.byteLength(text) <= max) return text;
+  let end = Math.min(text.length, max);
+  while (Buffer.byteLength(text.slice(0, end)) > max) end--;
+  if (/[\uD800-\uDBFF]/.test(text[end - 1] ?? "")) end--;
+  return `${text.slice(0, end).trimEnd()}\n\n(Cut: the server's instructions are longer than 4 KB.)`;
 }
 
 const failed = (error: string): ToolExecutionResult =>
@@ -141,6 +163,10 @@ export class McpHost {
       Object.assign(state, { status: "connected", tools, attempts: 0, error: undefined });
       const info = connection.info;
       state.title = info?.title || info?.name;
+      const description = (info as { description?: unknown } | undefined)?.description;
+      state.description = typeof description === "string" ? oneLine(description, DESCRIPTION_MAX) : undefined;
+      const instructions = connection.instructions?.trim();
+      state.instructions = instructions ? cut(instructions, INSTRUCTIONS_MAX_BYTES) : undefined;
     } catch (error) {
       if (state.connection !== connection) return;
       const reason = serverError(config, error);
@@ -219,7 +245,7 @@ export class McpHost {
     } as ToolRegistration;
   }
 
-  /** The `mcp` prompt section: how to find a server's tools, then each enabled server. */
+  /** The `mcp` prompt section: how to find a server's tools, each enabled server, then the connected servers' instructions. */
   section(): string | undefined {
     const servers = [...this.states.values()].filter((state) => state.status !== "disabled").sort((a, b) => a.name.localeCompare(b.name));
     if (servers.length === 0) return undefined;
@@ -227,14 +253,20 @@ export class McpHost {
       const prefix = `${mcpNamespace(state.name)}__`;
       if (state.status === "connected") {
         const count = `${state.tools.length} ${state.tools.length === 1 ? "tool" : "tools"}`;
-        return `- \`${state.name}\` (\`${prefix}\`, ${count})${state.title ? `: ${state.title}` : ""}`;
+        const about = [state.title, state.description].filter(Boolean).map((part, i, all) =>
+          i < all.length - 1 && !/[.!?:]$/.test(part!) ? `${part}.` : part).join(" ");
+        return `- \`${state.name}\` (\`${prefix}\`, ${count})${about ? `: ${about}` : ""}`;
       }
       return `- \`${state.name}\` (\`${prefix}\`): ${NOT_CONNECTED[state.status]}`;
     });
     const guidance = this.callers.includes("tools")
       ? "MCP tools are named `mcp__<server>__<tool>`. In a script, `searchTools(\"<server> <what you need>\")` finds a server's tools, filtering `ALL_TOOLS` on its prefix lists them all, and `describeTool(\"<name>\")` returns a tool's declaration."
       : "MCP tools are named `mcp__<server>__<tool>`.";
-    return `## MCP servers\n\n${guidance}\n\n${lines.join("\n")}`;
+    const instructions = servers
+      .filter((state) => state.status === "connected" && state.instructions)
+      .map((state) => `\n\n### Instructions from \`${state.name}\`\n\n${state.instructions}`)
+      .join("");
+    return `## MCP servers\n\n${guidance}\n\n${lines.join("\n")}${instructions}`;
   }
 
   list(): ServerInfo[] {

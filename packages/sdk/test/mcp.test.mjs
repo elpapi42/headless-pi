@@ -65,7 +65,7 @@ test("stdio and HTTP servers connect, their tools are for scripts, and the secti
   assert.equal(await section(agent), [
     "## MCP servers",
     "",
-    'MCP tools are named `mcp__<server>__<tool>`. In a script, `searchTools("<server> <what you need>")` finds a server\'s tools, filtering `ALL_TOOLS` on its prefix lists them all, and `describeTool("<name>")` returns a tool\'s declaration.',
+    'MCP tools are named `mcp__<server>__<tool>`. In a script, `searchTools("<server> <what you need>")` finds a server\'s tools, filtering `ALL_TOOLS` by `name` on its prefix lists them all (each entry is `{ name, description }`), and `describeTool("<name>")` returns a tool\'s declaration.',
     "",
     "- `local` (`mcp__local__`, 1 tool): stdio-fixture",
     "- `remote` (`mcp__remote__`, 4 tools): fixture",

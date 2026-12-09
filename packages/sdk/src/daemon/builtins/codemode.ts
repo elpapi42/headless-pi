@@ -19,7 +19,7 @@ Each codemode call is a round trip: the whole conversation is read again before 
 ### Finding tools
 
 - The system prompt lists tools scripts can call, with their TypeScript declarations. It may not list them all.
-- \`ALL_TOOLS\` names every tool a script can call, \`searchTools(query)\` finds tools by what they do, and \`describeTool(name)\` returns a tool's declaration.
+- \`ALL_TOOLS\` lists every tool a script can call, as \`{ name, description }\`, \`searchTools(query)\` finds tools by what they do, and \`describeTool(name)\` returns a tool's declaration.
 - A lookup is not a script of its own. Put it in the script with the first real work, and call what it finds in the same script.
 
 ### What a script can do

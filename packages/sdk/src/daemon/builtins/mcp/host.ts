@@ -260,7 +260,7 @@ export class McpHost {
       return `- \`${state.name}\` (\`${prefix}\`): ${NOT_CONNECTED[state.status]}`;
     });
     const guidance = this.callers.includes("tools")
-      ? "MCP tools are named `mcp__<server>__<tool>`. In a script, `searchTools(\"<server> <what you need>\")` finds a server's tools, filtering `ALL_TOOLS` on its prefix lists them all, and `describeTool(\"<name>\")` returns a tool's declaration."
+      ? "MCP tools are named `mcp__<server>__<tool>`. In a script, `searchTools(\"<server> <what you need>\")` finds a server's tools, filtering `ALL_TOOLS` by `name` on its prefix lists them all (each entry is `{ name, description }`), and `describeTool(\"<name>\")` returns a tool's declaration."
       : "MCP tools are named `mcp__<server>__<tool>`.";
     const instructions = servers
       .filter((state) => state.status === "connected" && state.instructions)

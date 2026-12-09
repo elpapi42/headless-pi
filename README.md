@@ -64,7 +64,9 @@ The CLI uses Commander for commands and help, and Inquirer for terminal prompts.
 
 Every command accepts `--json`, before or after the command. This selects the existing machine contract: one JSON result on stdout, JSON errors on stderr, and JSONL for `watch --json`. Help and version also support `--json`. Existing scripts must add the flag. Machine mode has no colors or interactive widgets. Human activity output removes terminal control sequences from agent text and describes images without printing base64. JSON preserves the original activity data.
 
-Run `hpi models` to list the chat models of every configured provider. To use more than one identity of a provider, sign in with `hpi auth login openai --account work` and select its models as `openai@work/<model>`. `hpi auth list` shows saved credentials and `hpi auth logout <provider>` removes one.
+Provider sign-ins belong to a workspace: `hpi auth login` saves them in the workspace's `.hpi/auth.json` (the current directory, or `-w <dir>`), in plain text with mode 0600, and a harness uses the sign-ins of its own directory and no others. The same account in two workspaces is two sign-ins. Keep the file out of version control.
+
+Run `hpi models` to list the chat models the workspace can use. To use more than one identity of a provider, sign in with `hpi auth login openai --account work` and select its models as `openai@work/<model>`. `hpi auth list` shows the workspace's saved credentials and `hpi auth logout <provider>` removes one.
 
 For OpenAI account login, run `hpi auth login openai`, use the arrow keys to choose OAuth, and open the displayed authorization URL. Secrets and manual callback codes stay hidden. Interactive prompts require a terminal. For automation, `auth login --json` writes structured prompts and instructions to stderr and accepts newline-separated answers through stdin. The daemon keeps one stable installation UUID in `auth/.device-id` for provider flows that require a host identity.
 
@@ -179,7 +181,7 @@ The default state directory is `~/.hpi`. Only `startDaemon({ stateDir })` or `hp
 
 LMDB has root `schemaVersion: 1` and a named `harnesses` database. Activity uses four separate named databases: `activity`, `activityConversations`, `activityMeta`, and `activityEntries`. Each harness registry key maps to `{ cwd, name?, desired }`, where desired is `running`, `stopped`, or `absent`. Observed state and errors stay in memory. Native storage lives at `harnesses/<id>/session.sqlite`. Credentials live in private files under `auth/`.
 
-`harness stop` preserves data. `harness destroy` deletes only execution data managed by Headless Pi and removes the registry record after cleanup succeeds. It preserves the project directory and shared credentials. Failed cleanup retains absent intent for retry.
+`harness stop` preserves data. `harness destroy` deletes only execution data managed by Headless Pi and removes the registry record after cleanup succeeds. It preserves the project directory, with the sign-ins in its `.hpi/`. Failed cleanup retains absent intent for retry.
 
 ```sh
 systemctl --user status hpi.service

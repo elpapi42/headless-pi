@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import {
   Command,
   CommanderError,
@@ -770,10 +770,16 @@ export async function run(
       }),
     "  hpi abort\n  hpi abort -h worker -c 2 --background\n  hpi abort -h worker -c 2",
   );
-  const auth = group("auth", "Sign in to model providers and manage saved credentials");
+  const workspaceOption = (command: Command, what = "The workspace whose .hpi/mcp.json to change") =>
+    command.option("-w, --workspace <dir>", `${what} (default: current directory)`);
+  const workspaceOf = (options: { workspace?: string }) => resolve(options.workspace ?? process.cwd());
+  const signIns = "The workspace whose sign-ins these are, in its .hpi/auth.json";
+  const auth = group(
+    "auth",
+    "Sign a workspace in to model providers, in its .hpi/auth.json. Harnesses of the workspace use these sign-ins and no others.",
+  );
   examples(
-    auth
-      .command("login")
+    workspaceOption(auth.command("login"), signIns)
       .description(
         "Sign in to a provider. Human mode uses terminal prompts; JSON mode uses structured stderr and stdin answers.",
       )
@@ -782,9 +788,11 @@ export async function run(
         "--account <name>",
         "Sign in a second identity for this provider. Its models are <provider>@<name>/<model>.",
       )
-      .action(async (provider: string, options: { account?: string }) => {
+      .action(async (provider: string, options: { account?: string; workspace?: string }) => {
+        const workspace = workspaceOf(options);
         const receipt = await login(
           await connected(),
+          workspace,
           provider,
           json(),
           signal,
@@ -792,30 +800,28 @@ export async function run(
         );
         await report(
           receipt,
-          `Signed in to ${output.plain(receipt.provider)} using ${receipt.type === "oauth" ? "OAuth" : "an API key"}. Credentials are saved in the daemon's private auth directory.`,
+          `Signed in to ${output.plain(receipt.provider)} using ${receipt.type === "oauth" ? "OAuth" : "an API key"}. The credential is saved in ${output.plain(join(workspace, ".hpi", "auth.json"))}.`,
         );
       }),
-    "  hpi auth login openai\n  hpi auth login openai --account work\n  hpi auth login openrouter\n  hpi auth login openai --json",
+    "  hpi auth login openai\n  hpi auth login openai -w ~/project\n  hpi auth login openai --account work\n  hpi auth login openrouter\n  hpi auth login openai --json",
   );
   examples(
-    auth
-      .command("list")
-      .description("List saved credentials. Secrets are never shown.")
-      .action(async () => {
-        const items = await (await connected()).auth.list();
+    workspaceOption(auth.command("list"), signIns)
+      .description("List the workspace's saved credentials. Secrets are never shown.")
+      .action(async (options: { workspace?: string }) => {
+        const items = await (await connected()).auth.list(workspaceOf(options));
         await report(items, output.credentials(items));
       }),
-    "  hpi auth list\n  hpi auth list --json",
+    "  hpi auth list\n  hpi auth list -w ~/project\n  hpi auth list --json",
   );
   examples(
-    auth
-      .command("logout")
+    workspaceOption(auth.command("logout"), signIns)
       .description(
         "Remove a saved credential. A named account stops existing, and conversations that use it fail until you sign in again with the same name.",
       )
       .argument("<provider>", "Provider ID, for example openai or openai@work")
-      .action(async (provider: string) => {
-        const receipt = await (await connected()).auth.logout(provider);
+      .action(async (provider: string, options: { workspace?: string }) => {
+        const receipt = await (await connected()).auth.logout(workspaceOf(options), provider);
         await report(
           receipt,
           `Removed the saved credential for ${output.plain(receipt.provider)}.`,
@@ -827,9 +833,6 @@ export async function run(
     "mcp",
     "Connect a workspace to MCP servers, in its .hpi/mcp.json. Running harnesses of the workspace pick up changes.",
   );
-  const workspaceOption = (command: Command) =>
-    command.option("-w, --workspace <dir>", "The workspace whose .hpi/mcp.json to change (default: current directory)");
-  const workspaceOf = (options: { workspace?: string }) => resolve(options.workspace ?? process.cwd());
   examples(
     workspaceOption(mcp.command("add"))
       .description(
@@ -945,19 +948,19 @@ export async function run(
     "  hpi mcp reconnect\n  hpi mcp reconnect tracker",
   );
   examples(
-    program
-      .command("models")
+    workspaceOption(program.command("models"), "The workspace whose models to list")
       .description(
-        "List the chat models of every configured provider: a saved credential, or configuration in the daemon's environment.",
+        "List the chat models a workspace can use: those of every provider it is signed in to (hpi auth), or that the daemon's environment configures.",
       )
       .option("--provider <id>", "Only this provider, for example openai@work")
-      .action(async (options: { provider?: string }) => {
+      .action(async (options: { provider?: string; workspace?: string }) => {
         const items = await (await connected()).models.list(
+          workspaceOf(options),
           options.provider === undefined ? {} : { provider: options.provider },
         );
         await report(items, output.models(items));
       }),
-    "  hpi models\n  hpi models --provider openai\n  hpi models --json",
+    "  hpi models\n  hpi models -w ~/project\n  hpi models --provider openai\n  hpi models --json",
   );
 
   signal.addEventListener("abort", close, { once: true });

@@ -189,10 +189,10 @@ test("a sign-in streams its events and prompts, takes answers, and ends when its
       },
     },
   });
-  const { open } = await setup(t, { models });
+  const { project, open } = await setup(t, { models });
   const server = await open();
   const login = (signal) =>
-    fetch(`${server.url}/v1/auth/login`, {
+    fetch(`${server.url}/v1/auth/login?workspace=${encodeURIComponent(project)}`, {
       method: "POST",
       headers: { "content-type": "application/json", accept: "text/event-stream" },
       body: JSON.stringify({ provider: faux.provider.id }),

@@ -552,13 +552,13 @@ export class Connection implements Client {
     }
   };
   readonly auth: Client["auth"] = {
-    login: (provider, interaction, options = {}) =>
-      this.interactive("auth.login", { provider, ...options }, interaction),
-    list: () => this.rpc("auth.list", {}),
-    logout: (provider) => this.rpc("auth.logout", { provider }),
+    login: (workspace, provider, interaction, options = {}) =>
+      this.interactive("auth.login", { workspace, provider, ...options }, interaction),
+    list: (workspace) => this.rpc("auth.list", { workspace }),
+    logout: (workspace, provider) => this.rpc("auth.logout", { workspace, provider }),
   };
   readonly models: Client["models"] = {
-    list: (options = {}) => this.rpc("models.list", { ...options }),
+    list: (workspace, options = {}) => this.rpc("models.list", { workspace, ...options }),
   };
   /**
    * Runs a sign-in, whose answer is a stream of events: progress for `interaction.notify`, prompts for

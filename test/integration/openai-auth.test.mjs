@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm, stat } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { Server } from "../../packages/sdk/dist/daemon/server.js";
@@ -14,6 +14,8 @@ test(
     const previous = process.env.XDG_RUNTIME_DIR;
     process.env.XDG_RUNTIME_DIR = join(directory, "run");
     const state = join(directory, "state");
+    const project = join(directory, "project");
+    await mkdir(project);
     let server;
     let client;
     try {
@@ -23,7 +25,7 @@ test(
         client = await connect();
         const abort = new AbortController();
         let authorization;
-        const login = client.auth.login("openai", {
+        const login = client.auth.login(project, "openai", {
           signal: abort.signal,
           prompt: async (prompt) =>
             prompt.type === "select" ? "oauth" : new Promise(() => {}),

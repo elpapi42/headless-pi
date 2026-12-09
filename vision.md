@@ -67,7 +67,7 @@ Default:
 - LMDB: Desired harness configuration, ordered activity references, supplemental activity payloads, and cursor metadata, owned exclusively by the daemon.
 - SQLite: Isolated Pi Durable storage for each harness.
 - Runtime: The daemon's lock and address file live in a private per-user runtime directory, separate from state storage.
-- Auth: Persistent pi-ai credentials, kept separate from registry metadata.
+- Auth: The installation's ID for provider sign-ins. Provider credentials are not here: each workspace keeps its own in "<workspace>/.hpi/auth.json".
 
 Only the daemon opens LMDB and Pi Durable storage. The SDK requests state and operations over HTTP. The CLI accesses them through the SDK.
 
@@ -172,7 +172,7 @@ Lifecycle
 - On daemon restart, all harnesses with "desired: running" are restored.
 - Explicitly stopped harnesses remain stopped.
 - A harness marked absent remains recorded until its runtime is closed and its managed data is deleted. Only then is the record removed. A crash resumes unfinished deletion. A start request for that harness is rejected while deletion is pending.
-- Destroying a harness preserves the user's working directory, including project-local ".hpi/" files, and shared provider credentials.
+- Destroying a harness preserves the user's working directory, including project-local ".hpi/" files, among them its provider sign-ins.
 - Execution requests to a stopped or destroying harness fail instead of changing its desired state.
 
 This is a small desired-state reconciler. The MVP does not add manifests, infrastructure planning, resource graphs, or a separate configuration language.
@@ -354,20 +354,22 @@ Map to Pi Durable's native compaction and abort operations.
 
 Provider authentication
 
-hpi auth login <provider> [--account <name>]
-hpi auth list
-hpi auth logout <provider>
-hpi models [--provider <id>]
+hpi auth login <provider> [--account <name>] [-w <dir>]
+hpi auth list [-w <dir>]
+hpi auth logout <provider> [-w <dir>]
+hpi models [--provider <id>] [-w <dir>]
 
 Use pi-ai's supported OAuth and API-key authentication mechanisms.
 
+Provider sign-ins belong to a workspace, as its MCP servers do: "<workspace>/.hpi/auth.json" holds one pi-ai credential per provider ID, in plain text with mode 0600, written only by the daemon and read on every use. The daemon builds one model registry per workspace over that file, and a harness gets the registry of its own directory, so it can use its workspace's sign-ins and no others. There is no daemon-wide store and no fallback to one. The commands take the workspace as "-w <dir>", default the current directory. A provider with no saved credential can still be configured by the daemon's environment, as pi-ai does it, for every workspace.
+
 pi-ai keeps one credential per provider ID. A named account is therefore a provider of its own, "<provider>@<name>", that reuses the base provider's authentication, model catalog, and request handling. Its models are listed under the account ID, and requests reach the base provider under the base ID, so provider-specific request behavior is unchanged. An account exists exactly while its credential does: the daemon restores accounts from saved credentials before harnesses recover, and logout removes both. There is no rotation, pooling, or fallback between accounts.
 
-"hpi models" lists the chat models of configured providers: a saved credential, or configuration in the daemon's environment.
+"hpi models" lists the chat models a workspace can use: those of providers with a saved credential in the workspace, or with configuration in the daemon's environment.
 
-Credentials persist locally and are available to managed harnesses. Registry metadata must not contain raw access tokens.
+Credentials persist in their workspace and are available to its harness only. Registry metadata must not contain raw access tokens.
 
-The daemon owns the persistent pi-ai credential store and serializes credential updates and token refresh. The SDK handles authentication interaction with the daemon. Human CLI login uses Inquirer menus and readable browser instructions on stderr. It requires a terminal when a prompt needs input. With "--json", interaction requests use structured stderr and answers come from stdin. Credentials are never printed, and stdout contains only the final result.
+The daemon owns each workspace's pi-ai credential store and serializes its credential updates and token refresh. The SDK handles authentication interaction with the daemon. Human CLI login uses Inquirer menus and readable browser instructions on stderr. It requires a terminal when a prompt needs input. With "--json", interaction requests use structured stderr and answers come from stdin. Credentials are never printed, and stdout contains only the final result.
 
 Human selection uses arrow keys and Enter. JSON interaction uses the option IDs from the prompt. Secret input and manual callback codes stay hidden, and cancellation restores terminal state. The daemon supplies native provider login options with the app name "Headless Pi" and a stable UUID persisted as "auth/.device-id". OpenAI account OAuth requires this installation identity. It is not part of the LMDB registry.
 
@@ -414,10 +416,10 @@ The SDK and CLI are independently distributed packages, configured locally as "@
 | "watch(ref, options?)" | Optional "conversationId", "tree", "from", and "follow". Tree mode requires a conversation ID. Resolves after subscription acknowledgment to an "AsyncIterable<Activity>" with "close()". |
 | "compact(ref, conversationId, options?)" | Optional "instructions" and "wait". |
 | "abort(ref, conversationId, options?)" | Optional "background" includes background tasks in the abort. |
-| "auth.login(provider, interaction, options?)" | Interaction callbacks handle authorization URLs and input requests before the final result. Optional "account" signs in "provider@account". |
-| "auth.list()" | Saved credentials as provider and type, without secrets. |
-| "auth.logout(provider)" | Removes a saved credential, and the named account that owns it. |
-| "models.list(options?)" | Chat models of configured providers. Optional "provider" restricts the list. |
+| "auth.login(workspace, provider, interaction, options?)" | Interaction callbacks handle authorization URLs and input requests before the final result. Optional "account" signs in "provider@account". |
+| "auth.list(workspace)" | The workspace's saved credentials as provider and type, without secrets. |
+| "auth.logout(workspace, provider)" | Removes a saved credential, and the named account that owns it. |
+| "models.list(workspace, options?)" | Chat models of the providers configured for the workspace. Optional "provider" restricts the list. |
 | "close()" | Closes this SDK client's subscriptions and connection. |
 
 Every client method that accepts a harness reference resolves either its six-character ID or its registered name through the daemon. A script can address an existing harness without creating or starting it. An unknown reference returns an explicit error, and execution against a stopped harness fails without changing desired state.

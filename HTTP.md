@@ -69,10 +69,10 @@ Each route is a CLI command: `hpi harness stop` is `POST /v1/harness/stop`. Comm
 | `hpi watch` | `GET /v1/watch` | `harness`, `conversation?`, `tree?`, `from?`, `follow?` | |
 | `hpi compact` | `POST /v1/compact` | `harness`, `conversation` | `{ instructions?, wait? }` |
 | `hpi abort` | `POST /v1/abort` | `harness`, `conversation` | `{ background? }` |
-| `hpi models` | `GET /v1/models` | `provider?` | |
-| `hpi auth list` | `GET /v1/auth/list` | | |
-| `hpi auth login` | `POST /v1/auth/login` (events) | | `{ provider, account? }` |
-| `hpi auth logout` | `POST /v1/auth/logout` | | `{ provider }` |
+| `hpi models` | `GET /v1/models` | `workspace`, `provider?` | |
+| `hpi auth list` | `GET /v1/auth/list` | `workspace` | |
+| `hpi auth login` | `POST /v1/auth/login` (events) | `workspace` | `{ provider, account? }` |
+| `hpi auth logout` | `POST /v1/auth/logout` | `workspace` | `{ provider }` |
 | `hpi mcp list` | `GET /v1/mcp/list` | `workspace` | |
 | `hpi mcp add` | `POST /v1/mcp/add` (events) | `workspace` | `{ name, server, login?, device? }` |
 | `hpi mcp login` | `POST /v1/mcp/login` (events) | `workspace` | `{ name, device? }` |
@@ -181,5 +181,5 @@ curl -s -X POST "$H/v1/send?harness=worker&conversation=2" -d '{"message":"Statu
 curl -sN "$H/v1/watch?harness=worker&conversation=2&from=start"
 curl -s -H 'accept: application/json' "$H/v1/watch?harness=worker&from=start&follow=false"
 curl -s "$H/v1/mcp/list?workspace=/home/me/project"
-curl -sN -X POST "$H/v1/auth/login" -d '{"provider":"openai"}'
+curl -sN -X POST "$H/v1/auth/login?workspace=/home/me/project" -d '{"provider":"openai"}'
 ```

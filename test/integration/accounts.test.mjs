@@ -54,8 +54,10 @@ test(
     const previous = process.env.XDG_RUNTIME_DIR;
     process.env.XDG_RUNTIME_DIR = join(dir, "run");
     const state = join(dir, "state");
-    const credentials = await Credentials.open(join(state, "auth"));
-    await mkdir(join(dir, "project"));
+    // The workspace's sign-ins: its .hpi/auth.json. The registry below is built on the same file.
+    const project = join(dir, "project");
+    await mkdir(project);
+    const credentials = new Credentials(project);
     let server, client;
     try {
       let { models, faux, control } = keyed(credentials);
@@ -63,27 +65,27 @@ test(
       client = await connect();
 
       // Nothing is configured yet: the base provider has no key.
-      assert.deepEqual(await client.models.list(), []);
-      assert.deepEqual(await client.auth.list(), []);
+      assert.deepEqual(await client.models.list(project), []);
+      assert.deepEqual(await client.auth.list(project), []);
 
       assert.deepEqual(
-        await client.auth.login("faux", answer("work-key"), { account: "work" }),
+        await client.auth.login(project, "faux", answer("work-key"), { account: "work" }),
         { provider: "faux@work", type: "api_key" },
       );
       assert.deepEqual(
-        await client.auth.login("faux@home", answer("home-key")),
+        await client.auth.login(project, "faux@home", answer("home-key")),
         { provider: "faux@home", type: "api_key" },
       );
       assert.equal((await credentials.read("faux@work")).key, "work-key");
       assert.equal((await credentials.read("faux@home")).key, "home-key");
       assert.equal(await credentials.read("faux"), undefined);
-      assert.deepEqual(await client.auth.list(), [
+      assert.deepEqual(await client.auth.list(project), [
         { provider: "faux@home", type: "api_key" },
         { provider: "faux@work", type: "api_key" },
       ]);
 
       // The unnamed provider stays unconfigured; each account lists the base catalog under its own ID.
-      const listed = await client.models.list();
+      const listed = await client.models.list(project);
       assert.deepEqual(
         [...new Set(listed.map((model) => model.provider))].sort(),
         ["faux@home", "faux@work"],
@@ -93,14 +95,14 @@ test(
       assert.equal(typeof first.contextWindow, "number");
       assert.ok(Array.isArray(first.input));
       assert.deepEqual(
-        (await client.models.list({ provider: "faux@home" })).map(
+        (await client.models.list(project, { provider: "faux@home" })).map(
           (model) => model.provider,
         ),
         listed.filter((m) => m.provider === "faux@home").map(() => "faux@home"),
       );
-      assert.deepEqual(await client.models.list({ provider: "faux" }), []);
+      assert.deepEqual(await client.models.list(project, { provider: "faux" }), []);
       await assert.rejects(
-        client.models.list({ provider: "missing" }),
+        client.models.list(project, { provider: "missing" }),
         (error) => error.code === "provider_not_found",
       );
 
@@ -145,31 +147,31 @@ test(
         ["faux@", {}],
       ])
         await assert.rejects(
-          client.auth.login(provider, never, options),
+          client.auth.login(project, provider, never, options),
           (error) => error.code === "invalid_account",
           JSON.stringify([provider, options]),
         );
       await assert.rejects(
-        client.auth.login("missing", never, { account: "work" }),
+        client.auth.login(project, "missing", never, { account: "work" }),
         (error) => error.code === "provider_not_found",
       );
 
       // A first login that fails leaves no account behind.
       control.fail = true;
       await assert.rejects(
-        client.auth.login("faux", answer("bad-key"), { account: "tmp" }),
+        client.auth.login(project, "faux", answer("bad-key"), { account: "tmp" }),
         (error) => error.code === "auth_failed",
       );
       control.fail = false;
       assert.equal(models.getProvider("faux@tmp"), undefined);
       await assert.rejects(
-        client.models.list({ provider: "faux@tmp" }),
+        client.models.list(project, { provider: "faux@tmp" }),
         (error) => error.code === "provider_not_found",
       );
       // A failed login to an existing account keeps the account and its credential.
       control.fail = true;
       await assert.rejects(
-        client.auth.login("faux@work", answer("bad-key")),
+        client.auth.login(project, "faux@work", answer("bad-key")),
         (error) => error.code === "auth_failed",
       );
       control.fail = false;
@@ -186,9 +188,9 @@ test(
             timeout: 10000,
           })
         ).stdout;
-      assert.deepEqual(JSON.parse(await run("models", "--json")), listed);
-      assert.match(await run("models", "--provider", "faux@work"), /^MODEL +NAME/);
-      assert.match(await run("auth", "list"), /faux@home +API key\nfaux@work +API key/);
+      assert.deepEqual(JSON.parse(await run("models", "--json", "-w", project)), listed);
+      assert.match(await run("models", "--provider", "faux@work", "-w", project), /^MODEL +NAME/);
+      assert.match(await run("auth", "list", "-w", project), /faux@home +API key\nfaux@work +API key/);
 
       // Accounts are restored from their credentials before harnesses recover.
       await client.close();
@@ -198,7 +200,7 @@ test(
       server = await Server.open(state, { models });
       client = await connect();
       assert.ok(models.getProvider("faux@work"));
-      assert.deepEqual(await client.models.list(), listed);
+      assert.deepEqual(await client.models.list(project), listed);
       seen.length = 0;
       assert.equal(
         (await client.send(harness.id, work.id, "again", { wait: true }))
@@ -208,24 +210,24 @@ test(
       assert.deepEqual(seen, [{ provider: "faux", key: "work-key" }]);
 
       // Logout removes the credential and the account with it.
-      assert.deepEqual(await client.auth.logout("faux@work"), {
+      assert.deepEqual(await client.auth.logout(project, "faux@work"), {
         provider: "faux@work",
         removed: true,
       });
       assert.equal(await credentials.read("faux@work"), undefined);
       assert.equal(models.getProvider("faux@work"), undefined);
-      assert.deepEqual(await client.auth.list(), [
+      assert.deepEqual(await client.auth.list(project), [
         { provider: "faux@home", type: "api_key" },
       ]);
       await assert.rejects(
-        client.auth.logout("faux@work"),
+        client.auth.logout(project, "faux@work"),
         (error) => error.code === "credential_not_found",
       );
       assert.equal(
-        JSON.parse(await run("auth", "logout", "faux@home", "--json")).removed,
+        JSON.parse(await run("auth", "logout", "faux@home", "--json", "-w", project)).removed,
         true,
       );
-      assert.deepEqual(await client.models.list(), []);
+      assert.deepEqual(await client.models.list(project), []);
     } finally {
       await client?.close();
       await server?.close();

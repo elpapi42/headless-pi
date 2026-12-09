@@ -110,10 +110,10 @@ All three operations share the bootstrap lock. Stop and restart reject unsupport
 | `watch(ref, { conversationId?, tree?, from?, follow? }?)` | Acknowledged async iterable with `close()`. Tree mode requires a conversation ID. |
 | `compact(ref, conversationId, { instructions?, wait? }?)` | `{ taskId, outcome?, settlement? }`. |
 | `abort(ref, conversationId, { background? }?)` | Abort native work, optionally including background tasks. |
-| `auth.login(provider, interaction, { account? }?)` | Native authentication, returning `{ provider, type }`. With `account`, the provider is `provider@account`. |
-| `auth.list()` | Saved credentials as `{ provider, type }[]`, without secrets. |
-| `auth.logout(provider)` | Remove a saved credential. Returns `{ provider, removed: true }`. |
-| `models.list({ provider? }?)` | Chat models of every configured provider, or of one. |
+| `auth.login(workspace, provider, interaction, { account? }?)` | Native authentication for a workspace, returning `{ provider, type }`. With `account`, the provider is `provider@account`. |
+| `auth.list(workspace)` | The workspace's saved credentials as `{ provider, type }[]`, without secrets. |
+| `auth.logout(workspace, provider)` | Remove a saved credential. Returns `{ provider, removed: true }`. |
+| `models.list(workspace, { provider? }?)` | Chat models of every provider configured for the workspace, or of one. |
 | `mcp.list(workspace)` | The servers of `<workspace>/.hpi/mcp.json` as `McpServerInfo[]`, with their status in a running harness of the workspace. |
 | `mcp.add(workspace, name, entry, interaction, { login?, device? }?)` | Save an entry, then set up what the server needs, prompting through `interaction` as `auth.login` does. |
 | `mcp.login(workspace, name, interaction, { device? }?)` | Sign in to a server again. |
@@ -132,7 +132,7 @@ Conversation creation also accepts a harness-scoped `requestId`. Repeating it wi
 ## Authentication
 
 ```ts
-await client.auth.login("openrouter", {
+await client.auth.login("/home/me/project", "openrouter", {
   notify(event) { /* Show structured authorization instructions. */ },
   async prompt(prompt) {
     // Return selected option ID, entered text, or secret.
@@ -143,14 +143,16 @@ await client.auth.login("openrouter", {
 });
 ```
 
-Prompt types are `text`, `secret`, `manual_code`, and `select`. Event types are `info`, `progress`, `auth_url`, and `device_code`. The daemon owns private persistent credentials and serializes updates and refreshes. Applications must keep prompt answers out of their logs.
+Prompt types are `text`, `secret`, `manual_code`, and `select`. Event types are `info`, `progress`, `auth_url`, and `device_code`. Applications must keep prompt answers out of their logs.
+
+Sign-ins belong to a workspace, named by absolute path on the daemon's machine. The credential is saved in the workspace's `.hpi/auth.json` as `{ "providers": { "<provider ID>": <credential> } }`, in plain text with mode 0600. The daemon is its only writer, serializes updates and token refreshes, replaces the file atomically, keeps other keys of the file, and reads it on every use. A harness uses the sign-ins of its own directory and no others. The daemon keeps no sign-ins of its own, so the same account in two workspaces is two sign-ins.
 
 ### Named accounts
 
 pi-ai keeps one credential per provider ID. To use several identities of one provider, sign in with an account name:
 
 ```ts
-await client.auth.login("openai", interaction, { account: "work" });
+await client.auth.login(workspace, "openai", interaction, { account: "work" });
 // { provider: "openai@work", type: "oauth" }
 await client.conversations.create(ref, { model: "openai@work/gpt-6-sol" });
 ```
@@ -160,13 +162,13 @@ The account is a provider of its own with the ID `provider@account`. It reuses t
 ### Models
 
 ```ts
-const models = await client.models.list();
+const models = await client.models.list(workspace);
 // [{ model: "openai/gpt-6-sol", provider: "openai", id: "gpt-6-sol", name, reasoning, input, contextWindow, maxTokens }, ...]
 ```
 
-`models.list()` returns the chat models a conversation can use now: those of every provider with a saved credential or with configuration in the daemon's environment, after the provider's own credential rules. `model` is the value `conversations.create` accepts. `{ provider }` restricts the list to one provider and returns `provider_not_found` for an unknown ID. A provider whose configuration check fails is left out. Image and classifier models are not listed.
+`models.list(workspace)` returns the chat models a conversation of that workspace's harness can use now: those of every provider with a saved credential in the workspace or with configuration in the daemon's environment (which holds for every workspace; a saved credential wins), after the provider's own credential rules. `model` is the value `conversations.create` accepts. `{ provider }` restricts the list to one provider and returns `provider_not_found` for an unknown ID. A provider whose configuration check fails is left out. Image and classifier models are not listed.
 
-The daemon supplies the provider with the app name `Headless Pi` and one stable installation UUID saved in `auth/.device-id`. OpenAI account login requires that host identity. The UUID persists across daemon restarts and is separate from the LMDB harness registry.
+The daemon supplies the provider with the app name `Headless Pi` and one stable installation UUID saved in `auth/.device-id` of its state directory, the only thing about sign-ins it keeps there. OpenAI account login requires that host identity. The UUID persists across daemon restarts and is separate from the LMDB harness registry.
 
 ### MCP servers
 

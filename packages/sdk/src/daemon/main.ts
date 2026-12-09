@@ -60,13 +60,15 @@ try {
     process.umask(0o077);
     const { Server } = await import("./server.js");
     const { settledWrites } = await import("./builtins/mcp/config.js");
+    const { settledCredentialWrites } = await import("./auth.js");
     const server = await Server.open(stateDir, { ...security, ...(listen === undefined ? {} : { listen }) });
     let closing = false;
     const stop = () => {
       if (closing) return;
       closing = true;
       // MCP token refreshes write .hpi/mcp.json; a rotated refresh token that is not saved is lost.
-      void server.close().then(settledWrites).catch((error) => {
+      // A refreshed provider token that is not saved is lost too.
+      void server.close().then(settledWrites).then(settledCredentialWrites).catch((error) => {
         process.stderr.write(
           JSON.stringify({ error: errorInfo(error) }) + "\n",
         );

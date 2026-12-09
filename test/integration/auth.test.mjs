@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readdir, stat, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, stat, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn, execFile } from "node:child_process";
@@ -18,9 +18,10 @@ test(
     const directory = await mkdtemp(join(tmpdir(), "hpi-tty-auth-"));
     const previous = process.env.XDG_RUNTIME_DIR;
     process.env.XDG_RUNTIME_DIR = join(directory, "run");
-    const credentials = await Credentials.open(
-      join(directory, "state", "auth"),
-    );
+    // The workspace the sign-ins belong to; the CLI below runs in it, so it is its default workspace.
+    const project = join(directory, "project");
+    await mkdir(project);
+    const credentials = new Credentials(project);
     const models = createModels({ credentials });
     const faux = fauxProvider();
     let callback = false;
@@ -88,7 +89,7 @@ test(
         const result = await promisify(execFile)(
           "python3",
           [fixture, process.execPath, cli, mode],
-          { env: process.env, timeout: 12000 },
+          { env: process.env, cwd: project, timeout: 12000 },
         );
         assert.equal(JSON.parse(result.stdout).passed, true);
       }
@@ -96,7 +97,7 @@ test(
       const piped = spawn(
         process.execPath,
         [cli, "auth", "login", "faux", "--json"],
-        { env: process.env, stdio: ["pipe", "pipe", "pipe"] },
+        { env: process.env, cwd: project, stdio: ["pipe", "pipe", "pipe"] },
       );
       let pipedOutput = "";
       let pipedError = "";
@@ -126,9 +127,10 @@ test(
     const directory = await mkdtemp(join(tmpdir(), "hpi-auth-"));
     const previous = process.env.XDG_RUNTIME_DIR;
     process.env.XDG_RUNTIME_DIR = join(directory, "run");
-    const credentials = await Credentials.open(
-      join(directory, "state", "auth"),
-    );
+    // The workspace the sign-ins belong to; the CLI below runs in it, so it is its default workspace.
+    const project = join(directory, "project");
+    await mkdir(project);
+    const credentials = new Credentials(project);
     const models = createModels({ credentials });
     const faux = fauxProvider();
     let fail = false;
@@ -156,7 +158,7 @@ test(
     try {
       server = await Server.open(join(directory, "state"), { models });
       client = await connect();
-      const result = await client.auth.login("faux", {
+      const result = await client.auth.login(project, "faux", {
         prompt: async (prompt) => {
           assert.equal(prompt.type, "secret");
           return "sdk-synthetic-secret";
@@ -169,21 +171,14 @@ test(
         "sdk-synthetic-secret",
       );
       assert.equal(
-        (await stat(join(directory, "state", "auth"))).mode & 0o777,
-        0o700,
-      );
-      const file = (await readdir(join(directory, "state", "auth"))).find(
-        (value) => value.endsWith(".json"),
-      );
-      assert.equal(
-        (await stat(join(directory, "state", "auth", file))).mode & 0o777,
+        (await stat(join(project, ".hpi", "auth.json"))).mode & 0o777,
         0o600,
       );
       const cli = new URL("../../packages/cli/dist/main.js", import.meta.url)
         .pathname;
       const child = spawn(
         process.execPath,
-        [cli, "--json", "auth", "login", "faux"],
+        [cli, "--json", "auth", "login", "faux", "-w", project],
         {
           env: process.env,
           stdio: ["pipe", "pipe", "pipe"],
@@ -218,7 +213,7 @@ test(
         const noInput = spawn(
           process.execPath,
           [cli, "auth", "login", "faux", ...(json ? ["--json"] : [])],
-          { env: process.env, stdio: ["pipe", "pipe", "pipe"] },
+          { env: process.env, cwd: project, stdio: ["pipe", "pipe", "pipe"] },
         );
         let noOutput = "";
         let diagnostic = "";
@@ -241,7 +236,7 @@ test(
       const abort = new AbortController();
       let prompted;
       const promptReady = new Promise((resolve) => (prompted = resolve));
-      const cancelling = client.auth.login("faux", {
+      const cancelling = client.auth.login(project, "faux", {
         signal: abort.signal,
         prompt: async () => {
           prompted();
@@ -259,7 +254,7 @@ test(
       await cancelled;
       fail = true;
       await assert.rejects(
-        client.auth.login("faux", {
+        client.auth.login(project, "faux", {
           prompt: async () => "must-never-leak",
           notify() {},
         }),

@@ -454,7 +454,7 @@ export class Runtime {
     if (!models.getModel(ref.provider, ref.modelId))
       throw new HpiError(
         "invalid_model",
-        `Unknown model ${JSON.stringify(value)}. List the available models with \`hpi models\`.`,
+        `Unknown model ${JSON.stringify(value)}. List the models its workspace can use with \`hpi models\`.`,
         { model: value },
       );
     return ref;

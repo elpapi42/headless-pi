@@ -37,7 +37,7 @@ import {
   isAccount,
   restoreAccounts,
 } from "./accounts.js";
-import { Credentials } from "./auth.js";
+import { Credentials, deviceId } from "./auth.js";
 import { McpHost } from "./builtins/mcp/host.js";
 import {
   addServer,
@@ -180,13 +180,15 @@ export class Server {
     string,
     {
       abort: AbortController;
+      /** What is being signed in to: `<workspace>\n<provider>`, or `mcp:<workspace>:<server>`. */
       provider: string;
     }
   >();
+  /** Each workspace's provider sign-ins and the model registry built on them, by resolved path. */
+  private readonly registries = new Map<string, { credentials: Credentials; models: MutableModels }>();
   private constructor(
     readonly store: Store,
-    private readonly models: MutableModels,
-    private readonly credentials: Credentials,
+    private readonly newModels: (credentials: Credentials) => MutableModels,
     private readonly deviceId: string,
     private readonly security: Security,
     /** The token every request must carry, when one is required. */
@@ -194,7 +196,7 @@ export class Server {
   ) {
     this.reconciler = new Reconciler(
       store,
-      models,
+      async (cwd) => (await this.registry(resolve(cwd))).models,
       (id) => this.broadcast(id),
       (id, error) => this.endStreams(id, error),
     );
@@ -212,7 +214,11 @@ export class Server {
   static async open(
     stateDir: string,
     options: {
-      models?: MutableModels;
+      /**
+       * Builds the model registry of a workspace over its sign-ins; the built-in providers by default. A registry
+       * given as it is serves every workspace, with whatever credentials it was made with.
+       */
+      models?: MutableModels | ((credentials: Credentials) => MutableModels);
       listen?: string;
     } & Partial<Security> = {},
   ): Promise<Server> {
@@ -225,18 +231,11 @@ export class Server {
       const token = security.requireToken
         ? ((await readToken(store.stateDir)) ?? (await writeToken(store.stateDir)))
         : undefined;
-      const credentials = await Credentials.open(join(store.stateDir, "auth"));
-      const models =
-        options.models ??
-        builtinModels({
-          credentials,
-        });
-      await restoreAccounts(models, credentials);
+      const given = options.models;
       const server = new Server(
         store,
-        models,
-        credentials,
-        await credentials.deviceId(),
+        typeof given === "function" ? given : given ? () => given : (credentials) => builtinModels({ credentials }),
+        await deviceId(store.stateDir),
         security,
         token,
       );
@@ -529,6 +528,21 @@ export class Server {
       stream.end();
     }
   }
+  /**
+   * The provider sign-ins of a workspace and the models they give, made on first use. A harness uses those of its
+   * own directory, so harnesses of one workspace share them. Accounts are provider IDs of their own, registered
+   * from the saved sign-ins every time, so one added to the file by hand appears.
+   */
+  private async registry(workspace: string): Promise<{ credentials: Credentials; models: MutableModels }> {
+    let entry = this.registries.get(workspace);
+    if (!entry) {
+      const credentials = new Credentials(workspace);
+      entry = { credentials, models: this.newModels(credentials) };
+      this.registries.set(workspace, entry);
+    }
+    await restoreAccounts(entry.models, entry.credentials);
+    return entry;
+  }
   private async login(
     call: Call,
     a: Record<string, unknown>,
@@ -536,6 +550,9 @@ export class Server {
     provider: string;
     type: string;
   }> {
+    const workspace = await this.workspace(a.workspace);
+    const { credentials, models } = await this.registry(workspace);
+    const key = `${workspace}\n`;
     const ref = accountRef(
       textField(a.provider, "provider", 128),
       a.account === undefined
@@ -548,20 +565,20 @@ export class Server {
         "auth_limit",
         "Too many active authentication sessions",
       );
-    let registered = this.models.getProvider(provider);
+    let registered = models.getProvider(provider);
     let created = false;
     if (ref.account !== undefined) {
       // A failed first login removes the account again, so two logins must not share that window.
       for (const login of this.logins.values())
-        if (login.provider === provider)
+        if (login.provider === key + provider)
           throw new HpiError(
             "auth_in_progress",
             "Another login for this account is in progress",
           );
-      const base = registered ? undefined : this.models.getProvider(ref.base);
+      const base = registered ? undefined : models.getProvider(ref.base);
       if (base) {
         registered = accountProvider(base, provider, ref.account);
-        this.models.setProvider(registered);
+        models.setProvider(registered);
         created = true;
       }
     }
@@ -571,7 +588,7 @@ export class Server {
     const abort = new AbortController();
     const cancel = () => abort.abort();
     call.signal.addEventListener("abort", cancel, { once: true });
-    this.logins.set(loginId, { abort, provider });
+    this.logins.set(loginId, { abort, provider: key + provider });
     call.begin(loginId);
     const prompt = this.relay(call, loginId, abort.signal);
     try {
@@ -599,7 +616,7 @@ export class Server {
           "invalid_auth_method",
           "Invalid authentication method",
         );
-      const credential = await this.models.login(
+      const credential = await models.login(
         provider,
         method as "api_key" | "oauth",
         {
@@ -609,7 +626,7 @@ export class Server {
         },
         { getDeviceId: () => this.deviceId, agentName: "Headless Pi" },
       );
-      await this.models.refresh({
+      await models.refresh({
         providers: [provider],
         allowNetwork: true,
         signal: abort.signal,
@@ -630,9 +647,9 @@ export class Server {
       this.logins.delete(loginId);
       if (
         created &&
-        !(await this.credentials.read(provider).catch(() => true))
+        !(await credentials.read(provider).catch(() => true))
       )
-        this.models.deleteProvider(provider);
+        models.deleteProvider(provider);
     }
   }
   /** Prompts the caller of sign-in `id` on its event stream, and waits for its answer, until `abort` or 5 minutes pass. */
@@ -887,19 +904,22 @@ export class Server {
         this.logins.get(textField(a.loginId, "loginId", 128))?.abort.abort();
         return { cancelled: true };
       }
-      case "auth.list":
-        return (await this.credentials.list())
+      case "auth.list": {
+        const { credentials } = await this.registry(await this.workspace(a.workspace));
+        return (await credentials.list())
           .map(({ providerId, type }) => ({ provider: providerId, type }))
           .sort((left, right) => left.provider.localeCompare(right.provider));
+      }
       case "auth.logout": {
+        const { credentials, models } = await this.registry(await this.workspace(a.workspace));
         const provider = textField(a.provider, "provider", 128);
-        if (!(await this.credentials.read(provider)))
+        if (!(await credentials.read(provider)))
           throw new HpiError(
             "credential_not_found",
-            "No saved credential for this provider",
+            "No saved credential for this provider in this workspace",
           );
-        await this.models.logout(provider);
-        if (isAccount(provider)) this.models.deleteProvider(provider);
+        await models.logout(provider);
+        if (isAccount(provider)) models.deleteProvider(provider);
         return { provider, removed: true };
       }
       case "mcp.list": {
@@ -943,19 +963,20 @@ export class Server {
         return reconnectServers(workspace, name, this.mcpHosts(workspace));
       }
       case "models.list": {
+        const { models } = await this.registry(await this.workspace(a.workspace));
         const only =
           a.provider === undefined
             ? undefined
             : textField(a.provider, "provider", 128);
-        if (only !== undefined && !this.models.getProvider(only))
+        if (only !== undefined && !models.getProvider(only))
           throw new HpiError("provider_not_found", "Provider is not supported");
         const providers = only
           ? [only]
-          : this.models.getProviders().map((provider) => provider.id);
+          : models.getProviders().map((provider) => provider.id);
         // One provider with broken ambient configuration must not hide every other provider's models.
         const available = await Promise.allSettled(
           providers.map((provider) =>
-            this.models.getAvailable(provider, { signal: call.signal }),
+            models.getAvailable(provider, { signal: call.signal }),
           ),
         );
         return available.flatMap((result) =>

@@ -197,12 +197,13 @@ export async function interactive<T>(
 
 export function login(
   client: Client,
+  workspace: string,
   provider: string,
   json: boolean,
   signal: AbortSignal,
   account?: string,
 ): Promise<{ provider: string; type: string }> {
   return interactive(json, signal, (interaction) =>
-    client.auth.login(provider, interaction, account === undefined ? {} : { account }),
+    client.auth.login(workspace, provider, interaction, account === undefined ? {} : { account }),
   );
 }

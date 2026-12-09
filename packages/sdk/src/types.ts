@@ -305,25 +305,30 @@ export interface Client {
   ): Promise<{
     aborted: true;
   }>;
+  /**
+   * The provider sign-ins of a workspace, in its `.hpi/auth.json`. `workspace` is an absolute path on the daemon's
+   * machine. A harness uses the sign-ins of its own directory and no other.
+   */
   auth: {
     /** `account` signs in a second identity for the provider, saved and addressed as `provider@account`. */
     login(
+      workspace: string,
       provider: string,
       interaction: AuthInteraction,
       options?: {
         account?: string;
       },
     ): Promise<CredentialInfo>;
-    list(): Promise<CredentialInfo[]>;
+    list(workspace: string): Promise<CredentialInfo[]>;
     /** Removes the saved credential. A named account stops existing with it. */
-    logout(provider: string): Promise<{
+    logout(workspace: string, provider: string): Promise<{
       provider: string;
       removed: true;
     }>;
   };
   models: {
-    /** Chat models of every configured provider, or of one provider. */
-    list(options?: { provider?: string }): Promise<ModelInfo[]>;
+    /** Chat models of every provider the workspace is signed in to, or of one of them. */
+    list(workspace: string, options?: { provider?: string }): Promise<ModelInfo[]>;
   };
   /**
    * The MCP servers of a workspace's `.hpi/mcp.json`. `workspace` is an absolute path. The daemon writes the file and

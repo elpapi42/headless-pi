@@ -23,7 +23,8 @@ export class Reconciler {
   recovering = true;
   constructor(
     readonly store: Store,
-    private readonly models: HarnessOptions["models"],
+    /** The model registry of a harness's directory: its workspace's provider sign-ins. */
+    private readonly models: (cwd: string) => Promise<HarnessOptions["models"]>,
     private readonly emit: (id: string) => void,
     private readonly endStreams: (id: string, error: ErrorInfo) => void,
   ) {
@@ -134,7 +135,7 @@ export class Reconciler {
             runtime = await Runtime.open(
               join(directory, "session.sqlite"),
               spec,
-              this.models,
+              await this.models(spec.cwd),
               {
                 activities,
                 history: { store: this.store.history, harnessId: id },
@@ -253,7 +254,7 @@ export class Reconciler {
           "Harness database is missing",
         );
       }
-      const reader = await Runtime.open(file, spec, this.models, {
+      const reader = await Runtime.open(file, spec, await this.models(spec.cwd), {
         readOnly: true,
         history: { store: this.store.history, harnessId: id },
       });

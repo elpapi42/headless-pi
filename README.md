@@ -91,7 +91,7 @@ curl -s -X POST 'http://127.0.0.1:24744/v1/send?harness=worker&conversation=2' -
 curl -sN 'http://127.0.0.1:24744/v1/watch?harness=worker&from=start'
 ```
 
-Clients on the daemon's machine find it from the address it writes to `$XDG_RUNTIME_DIR/hpi/daemon.json`. Clients elsewhere set `HPI_URL`, or pass `--url` to the CLI or `url` to `connect()`. Paths in requests (harness directories, workspaces) are paths on the daemon's machine, and browser sign-ins listen on the daemon's loopback, so a sign-in from another machine pastes the callback address. See the [HTTP API reference](HTTP.md).
+Clients on the daemon's machine find it from the address it writes to `$XDG_RUNTIME_DIR/hpi/daemon.json`. Clients elsewhere set `HPI_URL`, or pass `--url` to the CLI or `url` to `connect()`. Paths in requests (harness directories, workspaces) are paths on the daemon's machine. A browser sign-in ends with a redirect to loopback on the browser's machine: when you name the daemon's address, the CLI and the SDK listen for it there and hand it to the daemon, and if they cannot (the port is taken), you paste the address the browser was sent to. See the [HTTP API reference](HTTP.md).
 
 ### Security and remote use
 

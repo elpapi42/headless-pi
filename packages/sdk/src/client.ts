@@ -4,6 +4,7 @@ import type { ClientRequest, IncomingMessage } from "node:http";
 import { Agent as HttpsAgent, request as httpsRequest } from "node:https";
 import { localDaemon } from "./paths.js";
 import { validToken } from "./security.js";
+import type { RedirectListener, SignInOutcome } from "./signin-callback.js";
 import { HpiError, INSTANCE_HEADER, QUERY_ARGUMENTS, ROUTES } from "./protocol.js";
 import type { Command } from "./protocol.js";
 import type {
@@ -199,6 +200,8 @@ export class Connection implements Client {
   private readonly inFlight = new Set<InFlight>();
   private readonly streams = new Set<Subscription>();
   private readonly prompts = new Set<AbortController>();
+  /** The daemon's address was given (`url` or `HPI_URL`), so it may be on another machine. */
+  private named = false;
   /**
    * `url` is the daemon's address; without it, `HPI_URL`, then the address the local daemon wrote in the runtime
    * directory. `local` uses only the local daemon's address.
@@ -215,6 +218,7 @@ export class Connection implements Client {
     const named = this.options.local ? undefined : (this.options.url ?? (process.env.HPI_URL || undefined));
     const local = named === undefined ? await localDaemon() : undefined;
     const url = named ?? local!.url;
+    this.named = named !== undefined;
     this.token = this.options.token ?? (local ? local.token : process.env.HPI_TOKEN || undefined);
     if (this.token !== undefined && !validToken(this.token))
       throw new HpiError("invalid_token", "The daemon token is not a usable token");
@@ -559,6 +563,10 @@ export class Connection implements Client {
   /**
    * Runs a sign-in, whose answer is a stream of events: progress for `interaction.notify`, prompts for
    * `interaction.prompt`, then the result. Aborting `interaction.signal` closes the stream, which cancels it.
+   *
+   * A browser sign-in ends with a redirect to loopback, which is the browser's machine. When the daemon's address
+   * was given, it may be elsewhere, so this client also listens where the sign-in link sends the browser, and
+   * answers the daemon's prompt for the pasted address with the address the browser asked for.
    */
   private async interactive<T>(
     command: "auth.login" | "mcp.add" | "mcp.login",
@@ -576,16 +584,53 @@ export class Connection implements Client {
     interaction.signal?.addEventListener("abort", cancel, { once: true });
     const prompts = new Map<string, AbortController>();
     let loginId = "";
+    let listener: RedirectListener | undefined;
+    let outcome: SignInOutcome | undefined;
+    /** The open prompt for a pasted address. */
+    let paste: string | undefined;
+    /** The address a browser asked for before the daemon prompted for it. */
+    let caught: string | undefined;
+    const answer = (promptId: string, address: string) => {
+      // Withdraw the question from the person first: its answer is here.
+      prompts.get(promptId)?.abort();
+      void this.rpc("auth.answer", { loginId, promptId, answer: address }).catch(() => {});
+    };
+    const redirected = (address: string) => {
+      if (paste === undefined) caught = address;
+      else {
+        answer(paste, address);
+        paste = undefined;
+      }
+    };
     try {
       for await (const item of events(response)) {
         const data = item.data as Record<string, unknown>;
         if (item.event === "login") loginId = String(data.loginId);
-        else if (item.event === "auth") interaction.notify(data as never);
-        else if (item.event === "prompt.cancel") {
-          prompts.get(String(data.promptId))?.abort();
-          prompts.delete(String(data.promptId));
+        else if (item.event === "auth") {
+          if (this.named && data.type === "auth_url" && typeof data.url === "string") {
+            // Listen before the person sees the link: a fast browser must not be missed.
+            await listener?.finish({ ok: false, message: "The sign-in started again" });
+            caught = undefined;
+            const { listenForRedirect } = await import("./signin-callback.js");
+            listener = await listenForRedirect(data.url, redirected);
+          }
+          interaction.notify(data as never);
+        } else if (item.event === "prompt.cancel") {
+          const promptId = String(data.promptId);
+          if (paste === promptId) paste = undefined;
+          prompts.get(promptId)?.abort();
+          prompts.delete(promptId);
         } else if (item.event === "prompt") {
           const promptId = String(data.promptId);
+          // The prompt may come before the link, so before there is a listener.
+          if (this.named && (data.prompt as AuthPrompt).type === "manual_code") {
+            if (caught !== undefined) {
+              answer(promptId, caught);
+              caught = undefined;
+              continue;
+            }
+            paste = promptId;
+          }
           const controller = new AbortController();
           prompts.set(promptId, controller);
           this.prompts.add(controller);
@@ -600,8 +645,14 @@ export class Connection implements Client {
               prompts.delete(promptId);
               this.prompts.delete(controller);
             });
-        } else if (item.event === "result") return data as T;
-        else if (item.event === "error") throw errorFrom(data);
+        } else if (item.event === "result") {
+          outcome = { ok: true };
+          return data as T;
+        } else if (item.event === "error") {
+          const failure = errorFrom(data);
+          outcome = { ok: false, message: failure.message };
+          throw failure;
+        }
       }
     } catch (error) {
       if (!(error instanceof HpiError) || error.code === "protocol_mismatch") {
@@ -613,6 +664,9 @@ export class Connection implements Client {
     } finally {
       interaction.signal?.removeEventListener("abort", cancel);
       for (const controller of prompts.values()) controller.abort();
+      await listener
+        ?.finish(outcome ?? { ok: false, message: cancelled ? "Authentication cancelled" : "The sign-in's connection to the daemon was lost" })
+        .catch(() => {});
     }
     if (cancelled) throw new HpiError("auth_cancelled", "Authentication cancelled");
     if (this.closed) throw new HpiError("client_closed", "The SDK client is closed");

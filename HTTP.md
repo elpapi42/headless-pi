@@ -158,6 +158,19 @@ With `Accept: application/json` and `follow=false`, the answer is one page: `{ i
 
 Answer a prompt with `POST /v1/auth/answer`. Closing the stream, or `POST /v1/auth/cancel`, cancels the sign-in. An error found before the sign-in starts, such as an unknown provider or workspace, is an ordinary JSON error.
 
+### Browser sign-ins from another machine
+
+A browser sign-in ends with a redirect to a loopback address, such as `http://localhost:1455/auth/callback?code=…&state=…`. Loopback is the machine the browser runs on. The daemon listens for the redirect on its own machine, so a browser elsewhere finds nothing there. The daemon therefore also sends a `manual_code` prompt, which takes the address the browser was sent to.
+
+A client on the browser's machine can answer that prompt by itself:
+
+1. Read `redirect_uri` and `state` from the query of the `auth_url` event's `url`.
+2. If `redirect_uri` is `http` on loopback with a port, listen on that port.
+3. When the browser asks for that path with that `state`, send the request's full address (`redirect_uri` with the request's query) as the answer to the `manual_code` prompt. The prompt may come before or after the link.
+4. Answer the browser once `result` or `error` arrives.
+
+The address is safe to pass on: its code is useless without a secret that stays in the daemon. The SDK and the CLI do this when the daemon's address was given (`url`, `--url`, `HPI_URL`), and show the browser pi-ai's sign-in page. If the port is taken, they leave the prompt to the person. With this machine's own daemon they open nothing: the daemon's listener gets the browser.
+
 ## Examples
 
 ```bash

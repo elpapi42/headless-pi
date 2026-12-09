@@ -14,6 +14,7 @@ import {
   startMcpSignIn,
   waitForLoopbackSignIn,
 } from "@earendil-works/pi-mcp/oauth";
+import { refusedPage, signedInPage, signInFailedPage } from "../../../signin-page.js";
 import type { AuthEvent, AuthPrompt } from "../../../types.js";
 import { McpAuthError, oauthSettings } from "./auth.js";
 import { type ServerConfig, updateMcpFile } from "./config.js";
@@ -94,7 +95,9 @@ export async function browserSignIn(workspace: string, input: HttpServer, ui: Si
   if (!configured.clientId && !cimd && !metadata.registration_endpoint) server = await askForClient(workspace, server, ui);
   const settings = oauthSettings(server.oauth);
   const store = oauthStore(workspace, server.name, { rawUrl: server.rawUrl, url: server.url, clientId: settings.clientId });
-  const { callback, redirectUrl } = await listenForLoopbackSignIn({ serverUrl: server.url, store, settings, clientMetadataDocuments });
+  const { callback, redirectUrl } = await listenForLoopbackSignIn({ serverUrl: server.url, store, settings, clientMetadataDocuments,
+    // The same page a provider sign-in ends on, in place of a line of plain text.
+    renderPage: (page) => (page.ok ? signedInPage() : page.details ? signInFailedPage(page.details) : refusedPage(page.message)) });
   let response: Promise<unknown> | undefined;
   try {
     const options = { serverUrl: server.url, store, settings, clientName: CLIENT_NAME, clientMetadataDocuments, redirectUrl, signal,

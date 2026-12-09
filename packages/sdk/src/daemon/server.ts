@@ -550,7 +550,7 @@ export class Server {
     provider: string;
     type: string;
   }> {
-    const workspace = await this.workspace(a.workspace);
+    const workspace = await this.workspace(a.ref);
     const { credentials, models } = await this.registry(workspace);
     const key = `${workspace}\n`;
     const ref = accountRef(
@@ -691,17 +691,18 @@ export class Server {
       });
     };
   }
-  /** The absolute workspace of an `mcp.*` request, which must exist. */
-  private async workspace(value: unknown): Promise<string> {
-    const workspace = textField(value, "workspace", 4096);
-    if (!isAbsolute(workspace))
-      throw new HpiError("invalid_request", "Workspace must be an absolute path");
+  /**
+   * The directory of a registered harness, running or stopped: the workspace whose `.hpi/` holds its MCP servers
+   * and provider sign-ins. Those are managed through a harness, so a client needs no path on this machine.
+   */
+  private async workspace(ref: unknown): Promise<string> {
+    const workspace = resolve(this.store.get(this.store.resolve(textField(ref, "harness", 4096)))!.cwd);
     const info = await stat(workspace).catch(() => undefined);
     if (!info?.isDirectory())
-      throw new HpiError("workspace_not_found", `Workspace ${workspace} is not a directory`);
-    return resolve(workspace);
+      throw new HpiError("workspace_not_found", `The harness's directory ${workspace} is missing`);
+    return workspace;
   }
-  /** The MCP servers of the workspace's running harnesses, to reload after a change. */
+  /** The MCP servers of the harness running in a directory, to reload after a change. */
   private mcpHosts(workspace: string): McpHost[] {
     return this.reconciler
       .list()
@@ -791,7 +792,10 @@ export class Server {
           try {
             this.store.resolve(target);
           } catch {
-            throw new HpiError("invalid_request", "A relative path needs baseDir, the directory it is relative to");
+            throw new HpiError(
+              "invalid_request",
+              "No harness has that name or ID, and a relative path needs baseDir, the directory it is relative to. From another machine, start a harness by name, ID, or absolute path on the daemon's machine",
+            );
           }
         }
         const id = await this.store.start(
@@ -905,29 +909,29 @@ export class Server {
         return { cancelled: true };
       }
       case "auth.list": {
-        const { credentials } = await this.registry(await this.workspace(a.workspace));
+        const { credentials } = await this.registry(await this.workspace(a.ref));
         return (await credentials.list())
           .map(({ providerId, type }) => ({ provider: providerId, type }))
           .sort((left, right) => left.provider.localeCompare(right.provider));
       }
       case "auth.logout": {
-        const { credentials, models } = await this.registry(await this.workspace(a.workspace));
+        const { credentials, models } = await this.registry(await this.workspace(a.ref));
         const provider = textField(a.provider, "provider", 128);
         if (!(await credentials.read(provider)))
           throw new HpiError(
             "credential_not_found",
-            "No saved credential for this provider in this workspace",
+            "This harness has no saved credential for this provider",
           );
         await models.logout(provider);
         if (isAccount(provider)) models.deleteProvider(provider);
         return { provider, removed: true };
       }
       case "mcp.list": {
-        const workspace = await this.workspace(a.workspace);
+        const workspace = await this.workspace(a.ref);
         return listServers(workspace, this.mcpHosts(workspace));
       }
       case "mcp.add": {
-        const workspace = await this.workspace(a.workspace);
+        const workspace = await this.workspace(a.ref);
         const name = textField(a.name, "name", 64);
         if (a.login !== undefined && typeof a.login !== "boolean")
           throw new HpiError("invalid_request", "login must be true or false");
@@ -941,7 +945,7 @@ export class Server {
         );
       }
       case "mcp.login": {
-        const workspace = await this.workspace(a.workspace);
+        const workspace = await this.workspace(a.ref);
         const name = textField(a.name, "name", 64);
         if (a.device !== undefined && typeof a.device !== "boolean")
           throw new HpiError("invalid_request", "device must be true or false");
@@ -950,20 +954,20 @@ export class Server {
         );
       }
       case "mcp.logout": {
-        const workspace = await this.workspace(a.workspace);
+        const workspace = await this.workspace(a.ref);
         return logoutServer(workspace, textField(a.name, "name", 64), this.mcpHosts(workspace));
       }
       case "mcp.remove": {
-        const workspace = await this.workspace(a.workspace);
+        const workspace = await this.workspace(a.ref);
         return removeServer(workspace, textField(a.name, "name", 64), this.mcpHosts(workspace));
       }
       case "mcp.reconnect": {
-        const workspace = await this.workspace(a.workspace);
+        const workspace = await this.workspace(a.ref);
         const name = a.name === undefined ? undefined : textField(a.name, "name", 64);
         return reconnectServers(workspace, name, this.mcpHosts(workspace));
       }
       case "models.list": {
-        const { models } = await this.registry(await this.workspace(a.workspace));
+        const { models } = await this.registry(await this.workspace(a.ref));
         const only =
           a.provider === undefined
             ? undefined

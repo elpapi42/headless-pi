@@ -98,7 +98,8 @@ All three operations share the bootstrap lock. Stop and restart reject unsupport
 
 | Method | Arguments and result |
 | --- | --- |
-| `harnesses.start(ref, { name? }?)` | Directory, existing ID, or name. Returns desired and observed state. Relative paths use the caller's directory. |
+| `local` | A property: `true` when the connected daemon is this machine's own, the one that wrote the local address file, however its address was given. Paths of this machine, such as the current directory, mean something only to that daemon. |
+| `harnesses.start(ref, { name? }?)` | Directory on the daemon's machine, existing ID, or name. Returns desired and observed state. Relative paths use the caller's directory, and only with the caller's own machine's daemon (`client.local`). |
 | `harnesses.list()` | All declared harnesses, observed states, and errors. |
 | `harnesses.stop(ref)` | Persist stopped intent, close runtime, preserve data. |
 | `harnesses.destroy(ref)` | Persist absent intent, delete managed data, unregister after cleanup. |
@@ -110,15 +111,15 @@ All three operations share the bootstrap lock. Stop and restart reject unsupport
 | `watch(ref, { conversationId?, tree?, from?, follow? }?)` | Acknowledged async iterable with `close()`. Tree mode requires a conversation ID. |
 | `compact(ref, conversationId, { instructions?, wait? }?)` | `{ taskId, outcome?, settlement? }`. |
 | `abort(ref, conversationId, { background? }?)` | Abort native work, optionally including background tasks. |
-| `auth.login(workspace, provider, interaction, { account? }?)` | Native authentication for a workspace, returning `{ provider, type }`. With `account`, the provider is `provider@account`. |
-| `auth.list(workspace)` | The workspace's saved credentials as `{ provider, type }[]`, without secrets. |
-| `auth.logout(workspace, provider)` | Remove a saved credential. Returns `{ provider, removed: true }`. |
-| `models.list(workspace, { provider? }?)` | Chat models of every provider configured for the workspace, or of one. |
-| `mcp.list(workspace)` | The servers of `<workspace>/.hpi/mcp.json` as `McpServerInfo[]`, with their status in a running harness of the workspace. |
-| `mcp.add(workspace, name, entry, interaction, { login?, device? }?)` | Save an entry, then set up what the server needs, prompting through `interaction` as `auth.login` does. |
-| `mcp.login(workspace, name, interaction, { device? }?)` | Sign in to a server again. |
-| `mcp.logout(workspace, name)` / `mcp.remove(workspace, name)` | Forget a server's tokens / remove it. |
-| `mcp.reconnect(workspace, name?)` | Read the file again in running harnesses and connect one server, or all, again. |
+| `auth.login(harness, provider, interaction, { account? }?)` | Native authentication for a harness, returning `{ provider, type }`. With `account`, the provider is `provider@account`. |
+| `auth.list(harness)` | The harness's saved credentials as `{ provider, type }[]`, without secrets. |
+| `auth.logout(harness, provider)` | Remove a saved credential. Returns `{ provider, removed: true }`. |
+| `models.list(harness, { provider? }?)` | Chat models of every provider configured for the harness, or of one. |
+| `mcp.list(harness)` | The servers of `.hpi/mcp.json` in the harness's directory as `McpServerInfo[]`, with their status when the harness runs. |
+| `mcp.add(harness, name, entry, interaction, { login?, device? }?)` | Save an entry, then set up what the server needs, prompting through `interaction` as `auth.login` does. |
+| `mcp.login(harness, name, interaction, { device? }?)` | Sign in to a server again. |
+| `mcp.logout(harness, name)` / `mcp.remove(harness, name)` | Forget a server's tokens / remove it. |
+| `mcp.reconnect(harness, name?)` | Read the file again in the running harness and connect one server, or all, again. |
 | `close()` | Close this client's connection and subscriptions. |
 
 Harness IDs have six random lowercase letters or digits, with collision retries. Names are unique. Conversation, entry, task, and submission IDs are native positive integers scoped to a harness. Tool call and request IDs are strings.
@@ -145,14 +146,14 @@ await client.auth.login("/home/me/project", "openrouter", {
 
 Prompt types are `text`, `secret`, `manual_code`, and `select`. Event types are `info`, `progress`, `auth_url`, and `device_code`. Applications must keep prompt answers out of their logs.
 
-Sign-ins belong to a workspace, named by absolute path on the daemon's machine. The credential is saved in the workspace's `.hpi/auth.json` as `{ "providers": { "<provider ID>": <credential> } }`, in plain text with mode 0600. The daemon is its only writer, serializes updates and token refreshes, replaces the file atomically, keeps other keys of the file, and reads it on every use. A harness uses the sign-ins of its own directory and no others. The daemon keeps no sign-ins of its own, so the same account in two workspaces is two sign-ins.
+Sign-ins belong to a harness, named as everywhere else by ID or name: a registered harness, running or stopped (`harness_not_found` otherwise). The credential is saved in `.hpi/auth.json` of the harness's directory as `{ "providers": { "<provider ID>": <credential> } }`, in plain text with mode 0600. The daemon is its only writer, serializes updates and token refreshes, replaces the file atomically, keeps other keys of the file, and reads it on every use. A harness uses the sign-ins of its own directory and no others. The daemon keeps no sign-ins of its own, so the same account in two harnesses is two sign-ins. A harness whose directory is gone answers `workspace_not_found`.
 
 ### Named accounts
 
 pi-ai keeps one credential per provider ID. To use several identities of one provider, sign in with an account name:
 
 ```ts
-await client.auth.login(workspace, "openai", interaction, { account: "work" });
+await client.auth.login("worker", "openai", interaction, { account: "work" });
 // { provider: "openai@work", type: "oauth" }
 await client.conversations.create(ref, { model: "openai@work/gpt-6-sol" });
 ```
@@ -162,11 +163,11 @@ The account is a provider of its own with the ID `provider@account`. It reuses t
 ### Models
 
 ```ts
-const models = await client.models.list(workspace);
+const models = await client.models.list("worker");
 // [{ model: "openai/gpt-6-sol", provider: "openai", id: "gpt-6-sol", name, reasoning, input, contextWindow, maxTokens }, ...]
 ```
 
-`models.list(workspace)` returns the chat models a conversation of that workspace's harness can use now: those of every provider with a saved credential in the workspace or with configuration in the daemon's environment (which holds for every workspace; a saved credential wins), after the provider's own credential rules. `model` is the value `conversations.create` accepts. `{ provider }` restricts the list to one provider and returns `provider_not_found` for an unknown ID. A provider whose configuration check fails is left out. Image and classifier models are not listed.
+`models.list(harness)` returns the chat models a conversation of that harness can use now: those of every provider with a saved credential in its directory or with configuration in the daemon's environment (which holds for every harness; a saved credential wins), after the provider's own credential rules. `model` is the value `conversations.create` accepts. `{ provider }` restricts the list to one provider and returns `provider_not_found` for an unknown ID. A provider whose configuration check fails is left out. Image and classifier models are not listed.
 
 The daemon supplies the provider with the app name `Headless Pi` and one stable installation UUID saved in `auth/.device-id` of its state directory, the only thing about sign-ins it keeps there. OpenAI account login requires that host identity. The UUID persists across daemon restarts and is separate from the LMDB harness registry.
 
@@ -177,7 +178,7 @@ const tracker = await client.mcp.add("/abs/project", "tracker", { url: "https://
 // { name: "tracker", kind: "http", target, enabled: true, auth: "oauth", signedIn: true, status: "connected", title, tools: 12 }
 ```
 
-`mcp.*` calls name the workspace by absolute path; the daemon is the only writer of its `.hpi/mcp.json`. `add` refuses a name that exists (`mcp_server_exists`), saves the entry, and then, unless `login: false`, prepares the server. An HTTP server with an authentication header, a `headersCommand`, or nothing to ask is only tested. Client credentials without a secret ask for it. Otherwise the daemon sends `initialize` without a token: a 401 or 403 (or a JSON-RPC error about authentication) with OAuth metadata (RFC 9728 protected resource metadata, then RFC 8414 authorization server metadata) starts sign-in; without metadata it asks for a key: the header (default `Authorization`), the scheme (`Bearer`, `Basic`, or none), and the key, as a `secret` prompt. A server that answers but also publishes OAuth metadata asks whether to sign in. A failed set-up leaves the entry saved, and the result carries the error.
+`mcp.*` calls name the harness, registered and running or not; the daemon is the only writer of `.hpi/mcp.json` in its directory. `add` refuses a name that exists (`mcp_server_exists`), saves the entry, and then, unless `login: false`, prepares the server. An HTTP server with an authentication header, a `headersCommand`, or nothing to ask is only tested. Client credentials without a secret ask for it. Otherwise the daemon sends `initialize` without a token: a 401 or 403 (or a JSON-RPC error about authentication) with OAuth metadata (RFC 9728 protected resource metadata, then RFC 8414 authorization server metadata) starts sign-in; without metadata it asks for a key: the header (default `Authorization`), the scheme (`Bearer`, `Basic`, or none), and the key, as a `secret` prompt. A server that answers but also publishes OAuth metadata asks whether to sign in. A failed set-up leaves the entry saved, and the result carries the error.
 
 Browser sign-in uses the configured `oauth.clientId`, else a Client ID Metadata Document published by Headless Pi at `https://hpi.elpapi42.com/oauth/` (or the base URL in `HPI_MCP_CLIENT_METADATA_URL`) when the authorization server supports them, else dynamic client registration, else it asks for the client ID and secret of an app the person registers with the redirect URI it names (`http://127.0.0.1:47823/callback` unless `oauth.callbackPort` or `oauth.callbackUrl` say otherwise). The daemon listens on loopback for the redirect and sends an `auth_url` event; a `manual_code` prompt takes the address the browser was sent to instead, for a browser on another machine, and is cancelled when the redirect arrives. A client connected with `url` or `HPI_URL` answers that prompt itself: it listens on its own machine where the link sends the browser (provider sign-ins too), withdraws the prompt from `interaction` when the browser arrives, and shows the browser the result. If the port is taken there, the prompt stays with `interaction`. The page the browser ends on is pi-ai's sign-in page. `device: true` uses the device authorization grant (RFC 8628) instead: a `device_code` event with the code and the address, while the daemon polls; the client is the configured one or one registered for the device grant. Sign-in times out after 5 minutes (15 for a device code). Only one sign-in per server runs at a time (`auth_in_progress`). `login` on a stdio server or one with header credentials returns `mcp_no_login`; on client credentials it requests a new token. `logout` removes `oauth.state` (tokens and the registered client) without telling the provider. Running harnesses of the workspace reconnect the server after `login` and `logout`, and reload the file after `add` and `remove`.
 

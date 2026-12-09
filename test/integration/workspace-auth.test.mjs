@@ -49,7 +49,7 @@ function registry(credentials, refreshes) {
 }
 const answer = (key) => ({ prompt: async () => key, notify() {} });
 
-test("provider sign-ins belong to a workspace: its .hpi/auth.json, and no other workspace's", { timeout: 60000 }, async (t) => {
+test("provider sign-ins belong to a harness: its directory's .hpi/auth.json, and no other harness's", { timeout: 60000 }, async (t) => {
   const directory = await mkdtemp(join(tmpdir(), "hpi-workspace-auth-"));
   const previous = process.env.XDG_RUNTIME_DIR;
   process.env.XDG_RUNTIME_DIR = join(directory, "run");
@@ -82,6 +82,13 @@ test("provider sign-ins belong to a workspace: its .hpi/auth.json, and no other 
     client = await connect();
   };
   await open();
+  // Sign-ins are managed through a harness, by ID or name. It must be registered and need not run.
+  await assert.rejects(client.auth.list(one), (error) => error.code === "harness_not_found");
+  await assert.rejects(client.auth.login(one, "faux", answer("k")), (error) => error.code === "harness_not_found");
+  let harnessOne = (await client.harnesses.start(one, { name: "one" })).id;
+  let harnessTwo = (await client.harnesses.start(two, { name: "two" })).id;
+  await client.harnesses.stop("one");
+  await client.harnesses.stop("two");
   /** Runs one message in a new conversation and returns the key the provider was called with. */
   const keyUsed = async (workspace, harness, model, provider = "keyed") => {
     const seen = [];
@@ -96,49 +103,46 @@ test("provider sign-ins belong to a workspace: its .hpi/auth.json, and no other 
     return { status: settlement.status, key: seen[0] };
   };
 
-  await t.test("a sign-in is saved in its workspace and seen only there", async () => {
-    assert.deepEqual(await client.auth.list(one), []);
-    assert.deepEqual(await client.models.list(one), []);
-    assert.deepEqual(await client.auth.login(one, "faux", answer("key-of-one")), { provider: "faux", type: "api_key" });
-    assert.deepEqual(await client.auth.list(one), [{ provider: "faux", type: "api_key" }]);
-    assert.deepEqual(await client.auth.list(two), []);
-    assert.ok((await client.models.list(one)).length > 0);
-    assert.deepEqual(await client.models.list(two), []);
+  await t.test("a sign-in is saved in its harness's directory and seen only there", async () => {
+    assert.deepEqual(await client.auth.list("one"), []);
+    assert.deepEqual(await client.models.list("one"), []);
+    assert.deepEqual(await client.auth.login("one", "faux", answer("key-of-one")), { provider: "faux", type: "api_key" });
+    assert.deepEqual(await client.auth.list(harnessOne), [{ provider: "faux", type: "api_key" }]);
+    assert.deepEqual(await client.auth.list("two"), []);
+    assert.ok((await client.models.list("one")).length > 0);
+    assert.deepEqual(await client.models.list("two"), []);
     assert.deepEqual(await saved(one), { providers: { faux: { type: "api_key", key: "key-of-one" } } });
     assert.equal((await stat(file(one))).mode & 0o777, 0o600);
     await assert.rejects(stat(file(two)), (error) => error.code === "ENOENT");
     // Nothing is kept with the daemon but the installation's ID.
     await assert.rejects(readFile(join(directory, "state", "auth", "faux.json")), (error) => error.code === "ENOENT");
-    await assert.rejects(client.auth.logout(two, "faux"), (error) => error.code === "credential_not_found");
+    await assert.rejects(client.auth.logout("two", "faux"), (error) => error.code === "credential_not_found");
   });
 
   let model;
-  let harnessOne;
-  let harnessTwo;
   await t.test("a harness uses the sign-ins of its own directory", async () => {
-    model = (await client.models.list(one))[0].model;
-    harnessOne = (await client.harnesses.start(one)).id;
-    harnessTwo = (await client.harnesses.start(two)).id;
+    model = (await client.models.list("one"))[0].model;
+    assert.deepEqual([(await client.harnesses.start("one")).id, (await client.harnesses.start("two")).id], [harnessOne, harnessTwo]);
     assert.deepEqual(await keyUsed(one, harnessOne, model), { status: "done", key: "key-of-one" });
-    // The other workspace knows the provider and has no sign-in for it: the run fails, and the key is not used.
+    // The other harness knows the provider and has no sign-in for it: the run fails, and the key is not used.
     const without = await keyUsed(two, harnessTwo, model);
     assert.notEqual(without.status, "done");
     assert.equal(without.key, undefined);
-    await client.auth.login(two, "faux", answer("key-of-two"));
+    await client.auth.login("two", "faux", answer("key-of-two"));
     assert.deepEqual(await keyUsed(two, harnessTwo, model), { status: "done", key: "key-of-two" });
     assert.deepEqual(await keyUsed(one, harnessOne, model), { status: "done", key: "key-of-one" });
   });
 
-  await t.test("accounts belong to the workspace too", async () => {
-    assert.deepEqual(await client.auth.login(one, "faux", answer("work-key"), { account: "work" }), { provider: "faux@work", type: "api_key" });
+  await t.test("accounts belong to the harness too", async () => {
+    assert.deepEqual(await client.auth.login("one", "faux", answer("work-key"), { account: "work" }), { provider: "faux@work", type: "api_key" });
     const account = model.replace("faux/", "faux@work/");
     assert.deepEqual(await keyUsed(one, harnessOne, account), { status: "done", key: "work-key" });
-    await assert.rejects(client.models.list(two, { provider: "faux@work" }), (error) => error.code === "provider_not_found");
+    await assert.rejects(client.models.list("two", { provider: "faux@work" }), (error) => error.code === "provider_not_found");
     await assert.rejects(client.conversations.create(harnessTwo, { model: account }), (error) => error.code === "invalid_model");
     // The same account name in the other workspace is another sign-in.
-    await client.auth.login(two, "faux@work", answer("other-work-key"));
+    await client.auth.login("two", "faux@work", answer("other-work-key"));
     assert.deepEqual(await keyUsed(two, harnessTwo, account), { status: "done", key: "other-work-key" });
-    assert.deepEqual(await client.auth.logout(two, "faux@work"), { provider: "faux@work", removed: true });
+    assert.deepEqual(await client.auth.logout("two", "faux@work"), { provider: "faux@work", removed: true });
     assert.deepEqual(Object.keys((await saved(one)).providers).sort(), ["faux", "faux@work"]);
     assert.deepEqual(Object.keys((await saved(two)).providers), ["faux"]);
   });
@@ -151,18 +155,18 @@ test("provider sign-ins belong to a workspace: its .hpi/auth.json, and no other 
     await writeFile(file(one), JSON.stringify(data));
     assert.deepEqual(await keyUsed(one, harnessOne, model), { status: "done", key: "edited-by-hand" });
     // An account written by hand is registered when the workspace's sign-ins are next listed.
-    assert.deepEqual((await client.auth.list(one)).map((item) => item.provider), ["faux", "faux@added", "faux@work"]);
+    assert.deepEqual((await client.auth.list("one")).map((item) => item.provider), ["faux", "faux@added", "faux@work"]);
     assert.deepEqual(await keyUsed(one, harnessOne, model.replace("faux/", "faux@added/")), { status: "done", key: "added-by-hand" });
-    await client.auth.logout(one, "faux@added");
+    await client.auth.logout("one", "faux@added");
     const after = await saved(one);
     assert.equal(after.note, "kept");
     assert.deepEqual(Object.keys(after.providers).sort(), ["faux", "faux@work"]);
     assert.equal((await stat(file(one))).mode & 0o777, 0o600);
   });
 
-  await t.test("a token refresh is written to the workspace's file, once for requests that need it together", async () => {
-    assert.deepEqual(await client.auth.login(one, "signed", answer("")), { provider: "signed", type: "oauth" });
-    const signedModel = (await client.models.list(one, { provider: "signed" }))[0].model;
+  await t.test("a token refresh is written to the harness's file, once for requests that need it together", async () => {
+    assert.deepEqual(await client.auth.login("one", "signed", answer("")), { provider: "signed", type: "oauth" });
+    const signedModel = (await client.models.list("one", { provider: "signed" }))[0].model;
     const seen = [];
     built.get(one).signed.setResponses(
       [0, 1].map(() => (_context, options) => {
@@ -179,39 +183,96 @@ test("provider sign-ins belong to a workspace: its .hpi/auth.json, and no other 
     assert.equal((await saved(two)).providers.signed, undefined);
   });
 
-  await t.test("sign-ins outlive the daemon, and the CLI takes the workspace from -w or the current directory", async () => {
+  await t.test("sign-ins outlive the daemon, and the CLI takes the harness from -h, HPI_HARNESS or the current directory", async () => {
     await client.close();
     await server.close();
     await open();
-    assert.deepEqual((await client.auth.list(one)).map((item) => item.provider), ["faux", "faux@work", "signed"]);
+    assert.deepEqual((await client.auth.list("one")).map((item) => item.provider), ["faux", "faux@work", "signed"]);
     assert.deepEqual(await keyUsed(one, harnessOne, model.replace("faux/", "faux@work/")), { status: "done", key: "work-key" });
-    const run = async (cwd, ...args) => (await promisify(execFile)(process.execPath, [CLI, ...args], { env: process.env, cwd, timeout: 10000 })).stdout;
-    assert.deepEqual(JSON.parse(await run(one, "auth", "list", "--json")).map((item) => item.provider), ["faux", "faux@work", "signed"]);
-    assert.deepEqual(JSON.parse(await run(one, "auth", "list", "--json", "-w", two)), [{ provider: "faux", type: "api_key" }]);
-    assert.match(await run(two, "auth", "list", "-w", directory), /No saved credentials in this workspace/);
-    assert.deepEqual(JSON.parse(await run(directory, "models", "--json")), []);
-    assert.deepEqual(
-      [...new Set(JSON.parse(await run(directory, "models", "--json", "-w", two)).map((item) => item.provider))],
-      ["faux"],
-    );
-    assert.equal(JSON.parse(await run(two, "auth", "logout", "faux", "--json")).removed, true);
-    assert.deepEqual(await client.auth.list(two), []);
-    assert.deepEqual((await client.auth.list(one)).length, 3);
-    // A run in a workspace without the sign-in says so, with the command that adds it.
+    const { HPI_HARNESS: _unset, ...plain } = process.env;
+    const run = async (cwd, args, env = {}) =>
+      (await promisify(execFile)(process.execPath, [CLI, ...args], { env: { ...plain, ...env }, cwd, timeout: 10000 })).stdout;
+    const refused = async (cwd, args, env) => {
+      const error = await run(cwd, [...args, "--json"], env).then(() => assert.fail(`hpi ${args.join(" ")} must fail`), (failure) => failure);
+      return JSON.parse(error.stderr.trim().split("\n").at(-1)).error;
+    };
+    const providers = (text) => [...new Set(JSON.parse(text).map((item) => item.provider))];
+    assert.deepEqual(providers(await run(one, ["auth", "list", "--json"])), ["faux", "faux@work", "signed"]);
+    assert.deepEqual(JSON.parse(await run(one, ["auth", "list", "--json", "-h", "two"])), [{ provider: "faux", type: "api_key" }]);
+    assert.deepEqual(providers(await run(directory, ["models", "--json", "-h", harnessTwo])), ["faux"]);
+    assert.deepEqual(providers(await run(directory, ["models", "--json"], { HPI_HARNESS: "two" })), ["faux"]);
+    // An explicit harness wins over the default one.
+    assert.deepEqual(providers(await run(directory, ["auth", "list", "--json", "-h", "one"], { HPI_HARNESS: "two" })), ["faux", "faux@work", "signed"]);
+    // A directory without a harness is no workspace: nothing is listed for it, and nothing is written in it.
+    for (const args of [["auth", "list"], ["models"], ["mcp", "list"]]) {
+      const error = await refused(directory, args);
+      assert.equal(error.code, "harness_context_missing", args.join(" "));
+      assert.match(error.message, new RegExp(`hpi ${args.join(" ")} -h `));
+    }
+    assert.equal((await refused(directory, ["auth", "login", "faux"])).code, "harness_context_missing");
+    await assert.rejects(stat(join(directory, ".hpi")), (error) => error.code === "ENOENT");
+    assert.equal(JSON.parse(await run(two, ["auth", "logout", "faux", "--json"])).removed, true);
+    assert.match(await run(two, ["auth", "list"]), /This harness has no saved credentials/);
+    assert.match(await run(two, ["models"]), /This harness has no models/);
+    assert.deepEqual(await client.auth.list("two"), []);
+    assert.deepEqual((await client.auth.list("one")).length, 3);
+    // A run in a harness without the sign-in says so, with the command that adds it.
     const unsigned = await client.conversations.create(harnessTwo, { model });
-    const told = await run(two, "send", "hello", "-h", harnessTwo, "-c", String(unsigned.id), "--wait").catch((error) => error.stdout + error.stderr);
-    assert.match(told, /ended without an answer: model_error \(Provider is not configured: faux\)\. Sign the harness's workspace in with: hpi auth login faux -w <its directory>/);
+    const told = await run(two, ["send", "hello", "-h", "two", "-c", String(unsigned.id), "--wait"]).catch((error) => error.stdout + error.stderr);
+    assert.match(told, /ended without an answer: model_error \(Provider is not configured: faux\)\. Sign the harness in with: hpi auth login faux -h two/);
   });
 
-  await t.test("a workspace must be named, and its file must be readable", async () => {
-    await assert.rejects(client.auth.list("relative"), (error) => error.code === "invalid_request");
-    await assert.rejects(client.models.list(join(directory, "missing")), (error) => error.code === "workspace_not_found");
+  await t.test("a daemon that is not this machine's own is told the harness, never this machine's directory", async () => {
+    // The same daemon, reached as one on another machine is: by its address, with no local address file to match.
+    const { HPI_HARNESS: _unset, ...plain } = process.env;
+    const away = { ...plain, HPI_URL: server.url, XDG_RUNTIME_DIR: join(directory, "elsewhere") };
+    const run = async (cwd, args, env = {}) =>
+      (await promisify(execFile)(process.execPath, [CLI, ...args, "--json"], { env: { ...away, ...env }, cwd, timeout: 10000 })).stdout;
+    const refused = async (cwd, args, env) => {
+      const error = await run(cwd, args, env).then(() => assert.fail(`hpi ${args.join(" ")} must fail`), (failure) => failure);
+      return JSON.parse(error.stderr.trim().split("\n").at(-1)).error;
+    };
+    const remote = await connect({ url: server.url });
+    t.after(() => remote.close());
+    assert.equal(remote.local, true);
+    // `one` is the directory of a harness there, and still names nothing from here.
+    for (const args of [["auth", "list"], ["models"], ["mcp", "list"], ["conversation", "list"], ["harness", "stop"]]) {
+      const error = await refused(one, args);
+      assert.equal(error.code, "harness_required", args.join(" "));
+      assert.deepEqual(error.details.candidates.map((item) => item.name).sort(), ["one", "two"]);
+      assert.match(error.message, /Its harnesses: \w{6} \((one|two)\), \w{6} \((one|two)\)\. Name one: hpi .* (one|two), or set HPI_HARNESS\./);
+    }
+    assert.deepEqual(JSON.parse(await run(one, ["auth", "list", "-h", "two"])), []);
+    assert.equal(JSON.parse(await run(directory, ["auth", "list"], { HPI_HARNESS: "one" })).length, 3);
+    assert.equal(JSON.parse(await run(directory, ["conversation", "list"], { HPI_HARNESS: harnessOne })).items.length > 0, true);
+    // Starting takes a name, an ID or an absolute path there: no directory of this machine is sent.
+    const start = await refused(directory, ["harness", "start"]);
+    assert.equal(start.code, "harness_required");
+    assert.match(start.message, /absolute path on the daemon's machine/);
+    const relative = await refused(directory, ["harness", "start", "one-more"]);
+    assert.equal(relative.code, "invalid_request");
+    assert.match(relative.message, /From another machine, start a harness by name, ID, or absolute path/);
+    assert.equal(JSON.parse(await run(directory, ["harness", "start", "two"])).id, harnessTwo);
+    const three = join(directory, "three");
+    await mkdir(three);
+    const made = JSON.parse(await run(directory, ["harness", "start", three, "--name", "three"]));
+    assert.deepEqual([made.cwd, made.name, made.actual], [three, "three", "running"]);
+  });
+
+  await t.test("a harness must be named, its directory must exist, and its file must be readable", async () => {
+    await assert.rejects(client.auth.list("relative"), (error) => error.code === "harness_not_found");
+    await assert.rejects(client.models.list(join(directory, "missing")), (error) => error.code === "harness_not_found");
     const bare = await fetch(`${server.url}/v1/auth/list`);
     assert.equal(bare.status, 400);
+    const three = join(directory, "three");
+    await client.harnesses.stop("three");
+    await rm(three, { recursive: true });
+    await assert.rejects(client.auth.list("three"), (error) => error.code === "workspace_not_found" && error.message.includes(three));
+    await assert.rejects(client.mcp.list("three"), (error) => error.code === "workspace_not_found");
     await mkdir(join(two, ".hpi"), { recursive: true });
     await writeFile(file(two), "{ not json");
-    await assert.rejects(client.auth.list(two), (error) => error.code === "invalid_auth_file" && error.message.includes(file(two)));
+    await assert.rejects(client.auth.list("two"), (error) => error.code === "invalid_auth_file" && error.message.includes(file(two)));
     await writeFile(file(two), JSON.stringify({ providers: [] }));
-    await assert.rejects(client.auth.login(two, "faux", answer("k")), (error) => error.code === "invalid_auth_file" || error.code === "auth_failed");
+    await assert.rejects(client.auth.login("two", "faux", answer("k")), (error) => error.code === "invalid_auth_file" || error.code === "auth_failed");
   });
 });

@@ -54,7 +54,7 @@ hpi watch
 hpi send 'Inspect this project' --wait
 ```
 
-Commands infer a harness from the exact canonical current directory. Commands that need one conversation select it only when the harness has exactly one. Harness start, stop, and destroy use optional positional targets, for example `hpi harness stop worker`.
+Commands take a harness with `-h <id|name>`. Without it they use `HPI_HARNESS`, and then the harness of the exact canonical current directory. Commands that need one conversation select it only when the harness has exactly one. Harness start, stop, and destroy use optional positional targets, for example `hpi harness stop worker`.
 
 Other harness-scoped commands accept only `-h, --harness` for explicit harness selection and `-c, --conversation` when applicable, for example `hpi send 'Continue' -h worker -c 2`. Help uses `--help` or `hpi help`.
 
@@ -64,13 +64,13 @@ The CLI uses Commander for commands and help, and Inquirer for terminal prompts.
 
 Every command accepts `--json`, before or after the command. This selects the existing machine contract: one JSON result on stdout, JSON errors on stderr, and JSONL for `watch --json`. Help and version also support `--json`. Existing scripts must add the flag. Machine mode has no colors or interactive widgets. Human activity output removes terminal control sequences from agent text and describes images without printing base64. JSON preserves the original activity data.
 
-Provider sign-ins belong to a workspace: `hpi auth login` saves them in the workspace's `.hpi/auth.json` (the current directory, or `-w <dir>`), in plain text with mode 0600, and a harness uses the sign-ins of its own directory and no others. The same account in two workspaces is two sign-ins. Keep the file out of version control.
+Provider sign-ins belong to a harness: `hpi auth login` saves them in `.hpi/auth.json` of the harness's directory, in plain text with mode 0600, and a harness uses the sign-ins of its own directory and no others. The harness is the one of the current directory, or `-h <id|name>`; it must be registered (`hpi harness start`) and need not be running. The same account in two harnesses is two sign-ins. Keep the file out of version control.
 
-Run `hpi models` to list the chat models the workspace can use. To use more than one identity of a provider, sign in with `hpi auth login openai --account work` and select its models as `openai@work/<model>`. `hpi auth list` shows the workspace's saved credentials and `hpi auth logout <provider>` removes one.
+Run `hpi models` to list the chat models the harness can use. To use more than one identity of a provider, sign in with `hpi auth login openai --account work` and select its models as `openai@work/<model>`. `hpi auth list` shows the harness's saved credentials and `hpi auth logout <provider>` removes one.
 
 For OpenAI account login, run `hpi auth login openai`, use the arrow keys to choose OAuth, and open the displayed authorization URL. Secrets and manual callback codes stay hidden. Interactive prompts require a terminal. For automation, `auth login --json` writes structured prompts and instructions to stderr and accepts newline-separated answers through stdin. The daemon keeps one stable installation UUID in `auth/.device-id` for provider flows that require a host identity.
 
-Connect a workspace to MCP servers with `hpi mcp`, from the workspace or with `-w <dir>`:
+Connect a harness to MCP servers with `hpi mcp`, from its directory or with `-h <id|name>`:
 
 ```bash
 hpi mcp add tracker https://mcp.example.com/mcp      # signs in in your browser if the server needs it
@@ -81,7 +81,7 @@ hpi mcp list
 hpi mcp login tracker / logout tracker / remove tracker / reconnect
 ```
 
-`add` saves the server in `.hpi/mcp.json`, then asks it what it needs: OAuth sign-in (with a client registered dynamically, a client ID metadata document, or an app you register), a key (it asks for the header and the key), or nothing. The daemon writes the file and reloads the workspace's running harnesses, so a new server's tools appear in their conversations without a restart. Secrets stay in the file (mode 0600) and never appear in output.
+`add` saves the server in `.hpi/mcp.json`, then asks it what it needs: OAuth sign-in (with a client registered dynamically, a client ID metadata document, or an app you register), a key (it asks for the header and the key), or nothing. The daemon writes the file and reloads the harness when it runs, so a new server's tools appear in its conversations without a restart. Secrets stay in the file (mode 0600) and never appear in output.
 
 ## HTTP API
 
@@ -93,7 +93,7 @@ curl -s -X POST 'http://127.0.0.1:24744/v1/send?harness=worker&conversation=2' -
 curl -sN 'http://127.0.0.1:24744/v1/watch?harness=worker&from=start'
 ```
 
-Clients on the daemon's machine find it from the address it writes to `$XDG_RUNTIME_DIR/hpi/daemon.json`. Clients elsewhere set `HPI_URL`, or pass `--url` to the CLI or `url` to `connect()`. Paths in requests (harness directories, workspaces) are paths on the daemon's machine. A browser sign-in ends with a redirect to loopback on the browser's machine: when you name the daemon's address, the CLI and the SDK listen for it there and hand it to the daemon, and if they cannot (the port is taken), you paste the address the browser was sent to. See the [HTTP API reference](HTTP.md).
+Clients on the daemon's machine find it from the address it writes to `$XDG_RUNTIME_DIR/hpi/daemon.json`. Clients elsewhere set `HPI_URL`, or pass `--url` to the CLI or `url` to `connect()`. A daemon on another machine knows nothing of the directory you are in, so name the harness with `-h`, or once with `HPI_HARNESS`; the only path a request carries is the directory of a new harness (`hpi harness start /srv/project`), which is a path on the daemon's machine. A browser sign-in ends with a redirect to loopback on the browser's machine: when you name the daemon's address, the CLI and the SDK listen for it there and hand it to the daemon, and if they cannot (the port is taken), you paste the address the browser was sent to. See the [HTTP API reference](HTTP.md).
 
 ### Security and remote use
 
@@ -112,6 +112,9 @@ To listen on a network address instead, require the token. The daemon refuses su
 hpi daemon start --listen 0.0.0.0:24744 --require-token   # on the server
 hpi daemon token                                          # on the server: shows the token
 HPI_URL=http://server:24744 HPI_TOKEN=<token> hpi harness list
+export HPI_URL=http://server:24744 HPI_TOKEN=<token> HPI_HARNESS=worker   # then every command is as short as at home
+hpi send 'Status of the release?'
+hpi auth list
 ```
 
 From the other machine you can also restart the daemon, rotate its token, or stop it: `hpi daemon restart`, `hpi daemon token --rotate` and `hpi daemon stop` follow `HPI_URL` and `--url` like every other command, and the daemon acts on its own service. A stop uninstalls the service, so starting the daemon again takes access to its machine, as `hpi daemon start` always does.

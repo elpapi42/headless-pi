@@ -1,5 +1,4 @@
 import { readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
 import {
   Command,
   CommanderError,
@@ -47,7 +46,7 @@ function harnessTarget(command: Command): Command {
   return command.addOption(
     new Option(
       "-h, --harness <id|name>",
-      "Explicit harness (default: current directory)",
+      "Explicit harness (default: HPI_HARNESS, then the harness of the current directory)",
     ).argParser(
       (value: string, previous?: string) =>
         explicitTarget(previous, value, "harness")!,
@@ -147,7 +146,7 @@ function pair(value: string, previous: Record<string, string>): Record<string, s
 }
 
 type McpAddOptions = {
-  workspace?: string;
+  harness?: string;
   header: Record<string, string>;
   env: Record<string, string>;
   cwd?: string;
@@ -770,16 +769,12 @@ export async function run(
       }),
     "  hpi abort\n  hpi abort -h worker -c 2 --background\n  hpi abort -h worker -c 2",
   );
-  const workspaceOption = (command: Command, what = "The workspace whose .hpi/mcp.json to change") =>
-    command.option("-w, --workspace <dir>", `${what} (default: current directory)`);
-  const workspaceOf = (options: { workspace?: string }) => resolve(options.workspace ?? process.cwd());
-  const signIns = "The workspace whose sign-ins these are, in its .hpi/auth.json";
   const auth = group(
     "auth",
-    "Sign a workspace in to model providers, in its .hpi/auth.json. Harnesses of the workspace use these sign-ins and no others.",
+    "Sign a harness in to model providers. The sign-ins are kept in its directory, in .hpi/auth.json, and it uses no others.",
   );
   examples(
-    workspaceOption(auth.command("login"), signIns)
+    harnessTarget(auth.command("login"))
       .description(
         "Sign in to a provider. Human mode uses terminal prompts; JSON mode uses structured stderr and stdin answers.",
       )
@@ -788,11 +783,12 @@ export async function run(
         "--account <name>",
         "Sign in a second identity for this provider. Its models are <provider>@<name>/<model>.",
       )
-      .action(async (provider: string, options: { account?: string; workspace?: string }) => {
-        const workspace = workspaceOf(options);
+      .action(async (provider: string, options: { account?: string; harness?: string }) => {
+        const api = await connected();
+        const harness = await resolveHarness(api, options.harness, "auth login <provider>");
         const receipt = await login(
-          await connected(),
-          workspace,
+          api,
+          harness,
           provider,
           json(),
           signal,
@@ -800,28 +796,30 @@ export async function run(
         );
         await report(
           receipt,
-          `Signed in to ${output.plain(receipt.provider)} using ${receipt.type === "oauth" ? "OAuth" : "an API key"}. The credential is saved in ${output.plain(join(workspace, ".hpi", "auth.json"))}.`,
+          `Signed in to ${output.plain(receipt.provider)} using ${receipt.type === "oauth" ? "OAuth" : "an API key"}. The credential is saved in .hpi/auth.json of harness ${output.plain(harness)}'s directory.`,
         );
       }),
-    "  hpi auth login openai\n  hpi auth login openai -w ~/project\n  hpi auth login openai --account work\n  hpi auth login openrouter\n  hpi auth login openai --json",
+    "  hpi auth login openai\n  hpi auth login openai -h worker\n  hpi auth login openai --account work\n  hpi auth login openrouter\n  hpi auth login openai --json",
   );
   examples(
-    workspaceOption(auth.command("list"), signIns)
-      .description("List the workspace's saved credentials. Secrets are never shown.")
-      .action(async (options: { workspace?: string }) => {
-        const items = await (await connected()).auth.list(workspaceOf(options));
+    harnessTarget(auth.command("list"))
+      .description("List the harness's saved credentials. Secrets are never shown.")
+      .action(async (options: { harness?: string }) => {
+        const api = await connected();
+        const items = await api.auth.list(await resolveHarness(api, options.harness, "auth list"));
         await report(items, output.credentials(items));
       }),
-    "  hpi auth list\n  hpi auth list -w ~/project\n  hpi auth list --json",
+    "  hpi auth list\n  hpi auth list -h worker\n  hpi auth list --json",
   );
   examples(
-    workspaceOption(auth.command("logout"), signIns)
+    harnessTarget(auth.command("logout"))
       .description(
         "Remove a saved credential. A named account stops existing, and conversations that use it fail until you sign in again with the same name.",
       )
       .argument("<provider>", "Provider ID, for example openai or openai@work")
-      .action(async (provider: string, options: { workspace?: string }) => {
-        const receipt = await (await connected()).auth.logout(workspaceOf(options), provider);
+      .action(async (provider: string, options: { harness?: string }) => {
+        const api = await connected();
+        const receipt = await api.auth.logout(await resolveHarness(api, options.harness, "auth logout <provider>"), provider);
         await report(
           receipt,
           `Removed the saved credential for ${output.plain(receipt.provider)}.`,
@@ -831,10 +829,10 @@ export async function run(
   );
   const mcp = group(
     "mcp",
-    "Connect a workspace to MCP servers, in its .hpi/mcp.json. Running harnesses of the workspace pick up changes.",
+    "Connect a harness to MCP servers. They are kept in its directory, in .hpi/mcp.json, and a running harness picks up changes.",
   );
   examples(
-    workspaceOption(mcp.command("add"))
+    harnessTarget(mcp.command("add"))
       .description(
         "Add a server and set up what it needs: OAuth sign-in in your browser, a key, or a client secret. A URL adds an HTTP server; a command after -- adds a local one.",
       )
@@ -842,7 +840,7 @@ export async function run(
       .argument("<target...>", "URL, or -- followed by a command and its arguments")
       .option("--header <name=value>", "HTTP header, for example Authorization=Bearer ${KEY} (repeatable)", pair, {})
       .option("--env <name=value>", "Environment variable of the command (repeatable)", pair, {})
-      .option("--cwd <dir>", "Working directory of the command, relative to the workspace")
+      .option("--cwd <dir>", "Working directory of the command, relative to the harness's directory")
       .option("--headers-command <command>", "Shell command that prints a JSON object of headers, run again after a 401")
       .option("--oauth-client-id <id>", "A client registered with the server's authorization server")
       .option("--oauth-client-secret <secret>", "Its secret")
@@ -859,8 +857,9 @@ export async function run(
       .action(async (name: string, target: string[], options: McpAddOptions) => {
         const entry = mcpEntry(target, options);
         const client = await connected();
+        const harness = await resolveHarness(client, options.harness, "mcp add <name> <target>");
         const server = await interactive(json(), signal, (interaction) =>
-          client.mcp.add(workspaceOf(options), name, entry, interaction, {
+          client.mcp.add(harness, name, entry, interaction, {
             login: options.login,
             ...(options.device ? { device: true } : {}),
           }),
@@ -870,13 +869,13 @@ export async function run(
     "  hpi mcp add tracker https://mcp.example.com/mcp\n  hpi mcp add search https://search.example.com/mcp --header 'Authorization=Bearer ${SEARCH_KEY}'\n  hpi mcp add files -- npx -y some-mcp-server --root .\n  hpi mcp add tracker https://mcp.example.com/mcp --device",
   );
   examples(
-    workspaceOption(mcp.command("add-json"))
+    harnessTarget(mcp.command("add-json"))
       .description("Add a server from its .hpi/mcp.json entry, then set up what it needs, as add does")
       .argument("<name>", "Server name")
       .argument("<json>", "The entry, for example '{\"url\": \"https://mcp.example.com/mcp\"}'")
       .option("--device", "Sign in with a device code instead of a browser redirect")
       .option("--no-login", "Save the server without signing in or asking for a key")
-      .action(async (name: string, text: string, options: { workspace?: string; device?: boolean; login: boolean }) => {
+      .action(async (name: string, text: string, options: { harness?: string; device?: boolean; login: boolean }) => {
         let entry: unknown;
         try {
           entry = JSON.parse(text);
@@ -884,8 +883,9 @@ export async function run(
           throw new InvalidArgumentError("The entry must be JSON.");
         }
         const client = await connected();
+        const harness = await resolveHarness(client, options.harness, "mcp add-json <name> <json>");
         const server = await interactive(json(), signal, (interaction) =>
-          client.mcp.add(workspaceOf(options), name, entry as Record<string, unknown>, interaction, {
+          client.mcp.add(harness, name, entry as Record<string, unknown>, interaction, {
             login: options.login,
             ...(options.device ? { device: true } : {}),
           }),
@@ -895,72 +895,78 @@ export async function run(
     `  hpi mcp add-json tracker '{"url": "https://mcp.example.com/mcp"}'`,
   );
   examples(
-    workspaceOption(mcp.command("list"))
-      .description("List the workspace's servers, with their status in its running harness. Secrets are never shown.")
-      .action(async (options: { workspace?: string }) => {
-        const items = await (await connected()).mcp.list(workspaceOf(options));
+    harnessTarget(mcp.command("list"))
+      .description("List the harness's servers, with their status when it runs. Secrets are never shown.")
+      .action(async (options: { harness?: string }) => {
+        const api = await connected();
+        const items = await api.mcp.list(await resolveHarness(api, options.harness, "mcp list"));
         await report(items, output.mcpServers(items));
       }),
-    "  hpi mcp list\n  hpi mcp list -w ~/project --json",
+    "  hpi mcp list\n  hpi mcp list -h worker --json",
   );
   examples(
-    workspaceOption(mcp.command("login"))
+    harnessTarget(mcp.command("login"))
       .description("Sign in to a server again, in your browser or with a device code")
       .argument("<name>", "Server name")
       .option("--device", "Sign in with a device code instead of a browser redirect")
-      .action(async (name: string, options: { workspace?: string; device?: boolean }) => {
+      .action(async (name: string, options: { harness?: string; device?: boolean }) => {
         const client = await connected();
+        const harness = await resolveHarness(client, options.harness, "mcp login <name>");
         const server = await interactive(json(), signal, (interaction) =>
-          client.mcp.login(workspaceOf(options), name, interaction, options.device ? { device: true } : {}),
+          client.mcp.login(harness, name, interaction, options.device ? { device: true } : {}),
         );
         await report(server, output.mcpServer(server, "Signed in to"));
       }),
     "  hpi mcp login tracker\n  hpi mcp login tracker --device",
   );
   examples(
-    workspaceOption(mcp.command("logout"))
+    harnessTarget(mcp.command("logout"))
       .description("Forget a server's tokens. The provider is not told; revoke access there if needed.")
       .argument("<name>", "Server name")
-      .action(async (name: string, options: { workspace?: string }) => {
-        const server = await (await connected()).mcp.logout(workspaceOf(options), name);
+      .action(async (name: string, options: { harness?: string }) => {
+        const api = await connected();
+        const server = await api.mcp.logout(await resolveHarness(api, options.harness, "mcp logout <name>"), name);
         await report(server, output.mcpServer(server, "Signed out of"));
       }),
     "  hpi mcp logout tracker",
   );
   examples(
-    workspaceOption(mcp.command("remove"))
-      .description("Remove a server from the workspace")
+    harnessTarget(mcp.command("remove"))
+      .description("Remove a server from the harness")
       .argument("<name>", "Server name")
-      .action(async (name: string, options: { workspace?: string }) => {
-        const receipt = await (await connected()).mcp.remove(workspaceOf(options), name);
+      .action(async (name: string, options: { harness?: string }) => {
+        const api = await connected();
+        const receipt = await api.mcp.remove(await resolveHarness(api, options.harness, "mcp remove <name>"), name);
         await report(receipt, `Removed MCP server ${output.plain(receipt.name)}.`);
       }),
     "  hpi mcp remove tracker",
   );
   examples(
-    workspaceOption(mcp.command("reconnect"))
-      .description("Read .hpi/mcp.json again in the workspace's running harnesses, and connect one server, or every one, again")
+    harnessTarget(mcp.command("reconnect"))
+      .description("Read .hpi/mcp.json again in the running harness, and connect one server, or every one, again")
       .argument("[name]", "Server name")
-      .action(async (name: string | undefined, options: { workspace?: string }) => {
-        const items = await (await connected()).mcp.reconnect(workspaceOf(options), name);
+      .action(async (name: string | undefined, options: { harness?: string }) => {
+        const api = await connected();
+        const items = await api.mcp.reconnect(await resolveHarness(api, options.harness, "mcp reconnect"), name);
         await report(items, output.mcpServers(items));
       }),
     "  hpi mcp reconnect\n  hpi mcp reconnect tracker",
   );
   examples(
-    workspaceOption(program.command("models"), "The workspace whose models to list")
+    harnessTarget(program.command("models"))
       .description(
-        "List the chat models a workspace can use: those of every provider it is signed in to (hpi auth), or that the daemon's environment configures.",
+        "List the chat models a harness can use: those of every provider it is signed in to (hpi auth), or that the daemon's environment configures.",
       )
       .option("--provider <id>", "Only this provider, for example openai@work")
-      .action(async (options: { provider?: string; workspace?: string }) => {
-        const items = await (await connected()).models.list(
-          workspaceOf(options),
+      .action(async (options: { provider?: string; harness?: string }) => {
+        const api = await connected();
+        const items = await api.models.list(
+          await resolveHarness(api, options.harness, "models"),
           options.provider === undefined ? {} : { provider: options.provider },
         );
         await report(items, output.models(items));
       }),
-    "  hpi models\n  hpi models -w ~/project\n  hpi models --provider openai\n  hpi models --json",
+    "  hpi models\n  hpi models -h worker\n  hpi models --provider openai\n  hpi models --json",
   );
 
   signal.addEventListener("abort", close, { once: true });

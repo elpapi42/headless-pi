@@ -228,6 +228,11 @@ export interface AuthInteraction {
   signal?: AbortSignal;
 }
 export interface Client {
+  /**
+   * Whether the connected daemon is this machine's own: the one that wrote its address in this user's runtime
+   * directory. Only then do paths on this machine, such as the current directory, mean anything to it.
+   */
+  readonly local: boolean;
   /** The daemon's process, address, state directory, and harnesses that failed to recover. */
   health(): Promise<DaemonInfo>;
   /**
@@ -306,60 +311,60 @@ export interface Client {
     aborted: true;
   }>;
   /**
-   * The provider sign-ins of a workspace, in its `.hpi/auth.json`. `workspace` is an absolute path on the daemon's
-   * machine. A harness uses the sign-ins of its own directory and no other.
+   * The provider sign-ins of a harness: those of its directory, in `.hpi/auth.json` there. `ref` names a registered
+   * harness, running or stopped. A harness uses the sign-ins of its own directory and no other.
    */
   auth: {
     /** `account` signs in a second identity for the provider, saved and addressed as `provider@account`. */
     login(
-      workspace: string,
+      ref: HarnessRef,
       provider: string,
       interaction: AuthInteraction,
       options?: {
         account?: string;
       },
     ): Promise<CredentialInfo>;
-    list(workspace: string): Promise<CredentialInfo[]>;
+    list(ref: HarnessRef): Promise<CredentialInfo[]>;
     /** Removes the saved credential. A named account stops existing with it. */
-    logout(workspace: string, provider: string): Promise<{
+    logout(ref: HarnessRef, provider: string): Promise<{
       provider: string;
       removed: true;
     }>;
   };
   models: {
-    /** Chat models of every provider the workspace is signed in to, or of one of them. */
-    list(workspace: string, options?: { provider?: string }): Promise<ModelInfo[]>;
+    /** Chat models of every provider the harness's directory is signed in to, or of one of them. */
+    list(ref: HarnessRef, options?: { provider?: string }): Promise<ModelInfo[]>;
   };
   /**
-   * The MCP servers of a workspace's `.hpi/mcp.json`. `workspace` is an absolute path. The daemon writes the file and
-   * reloads the workspace's running harnesses after each change. `add` and `login` may prompt through `interaction`, as
+   * The MCP servers of a harness: those of its directory, in `.hpi/mcp.json` there. `ref` names a registered harness,
+   * running or stopped. The daemon writes the file and reloads the harness after each change, when it runs. `add` and `login` may prompt through `interaction`, as
    * `auth.login` does.
    */
   mcp: {
-    list(workspace: string): Promise<McpServerInfo[]>;
+    list(ref: HarnessRef): Promise<McpServerInfo[]>;
     /**
      * Saves the entry, then (unless `login: false`) asks the server what it needs: OAuth sign-in in a browser (or with a
      * device code, `device: true`), a key, or a client secret. A failed sign-in leaves the entry saved.
      */
     add(
-      workspace: string,
+      ref: HarnessRef,
       name: string,
       server: McpServerEntry,
       interaction: AuthInteraction,
       options?: { login?: boolean; device?: boolean },
     ): Promise<McpServerInfo>;
-    login(workspace: string, name: string, interaction: AuthInteraction, options?: { device?: boolean }): Promise<McpServerInfo>;
+    login(ref: HarnessRef, name: string, interaction: AuthInteraction, options?: { device?: boolean }): Promise<McpServerInfo>;
     /** Forgets the server's tokens. The provider is not told. */
-    logout(workspace: string, name: string): Promise<McpServerInfo>;
-    remove(workspace: string, name: string): Promise<{ name: string; removed: true }>;
+    logout(ref: HarnessRef, name: string): Promise<McpServerInfo>;
+    remove(ref: HarnessRef, name: string): Promise<{ name: string; removed: true }>;
     /** Reads the file again in running harnesses and connects one server, or all, again. */
-    reconnect(workspace: string, name?: string): Promise<McpServerInfo[]>;
+    reconnect(ref: HarnessRef, name?: string): Promise<McpServerInfo[]>;
   };
   close(): Promise<void>;
 }
 /** An entry of `.hpi/mcp.json`: `{ command, args?, env?, cwd? }` or `{ url, headers?, headersCommand?, oauth? }`, plus `timeout?` and `enabled?`. */
 export type McpServerEntry = Record<string, unknown>;
-/** One MCP server of a workspace, as `hpi mcp` reports it. Never contains secrets. */
+/** One MCP server of a harness, as `hpi mcp` reports it. Never contains secrets. */
 export type McpServerInfo = {
   name: string;
   kind: "stdio" | "http" | "unknown";
@@ -369,7 +374,7 @@ export type McpServerInfo = {
   auth: "none" | "headers" | "headers-command" | "oauth" | "client-credentials";
   /** Whether OAuth or client credentials tokens are saved. */
   signedIn: boolean;
-  /** From a running harness of the workspace, or a test connection after a change; absent when unknown. */
+  /** From the harness when it runs, or a test connection after a change; absent when unknown. */
   status?: "connecting" | "connected" | "needs-login" | "needs-key" | "failed" | "disabled";
   error?: string;
   /** The server's name for itself. */

@@ -48,7 +48,7 @@ test("directory inference uses canonical exact matches, includes stopped harness
   assert.equal(await currentDirectory(), cwd);
   const harness = { id: "abc123", cwd, name: "worker", desired: "stopped", actual: "stopped" };
   let items = [harness];
-  const client = { harnesses: { list: async () => items } };
+  const client = { local: true, harnesses: { list: async () => items } };
   assert.equal(await resolveHarness(client, undefined, "harness stop"), harness.id);
   items = [harness, { ...harness, id: "def456", name: "other" }];
   await assert.rejects(resolveHarness(client, undefined, "harness destroy"), (error) => {
@@ -61,6 +61,49 @@ test("directory inference uses canonical exact matches, includes stopped harness
   process.chdir(join(cwd, "child"));
   await assert.rejects(resolveHarness(client, undefined, "watch"), { code: "harness_context_missing" });
   assert.equal(await resolveHarness(client, undefined, "harness start", true), join(cwd, "child"));
+});
+
+test("a daemon that is not this machine's own takes no harness from the current directory", async (t) => {
+  const cwd = await directory(t);
+  const previous = process.env.HPI_HARNESS;
+  delete process.env.HPI_HARNESS;
+  t.after(() => (previous === undefined ? delete process.env.HPI_HARNESS : (process.env.HPI_HARNESS = previous)));
+  // A harness registered at this very path on the other machine is not the current directory's harness.
+  const items = [
+    { id: "abc123", cwd, name: "worker", desired: "running", actual: "running" },
+    { id: "def456", cwd: "/srv/other", desired: "running", actual: "running" },
+  ];
+  const remote = { local: false, harnesses: { list: async () => items } };
+  await assert.rejects(resolveHarness(remote, undefined, "send <message>"), (error) => {
+    assert.equal(error.code, "harness_required");
+    assert.deepEqual(error.details.candidates.map((item) => item.id), ["abc123", "def456"]);
+    assert.match(error.message, /abc123 \(worker\), def456/);
+    assert.match(error.message, /hpi send <message> -h worker/);
+    assert.match(error.message, /HPI_HARNESS/);
+    assert.doesNotMatch(error.message, /absolute path/);
+    return true;
+  });
+  // Starting never sends this machine's directory to the other one.
+  await assert.rejects(resolveHarness(remote, undefined, "harness start", true), (error) => {
+    assert.equal(error.code, "harness_required");
+    assert.match(error.message, /hpi harness start worker/);
+    assert.match(error.message, /absolute path on the daemon's machine/);
+    return true;
+  });
+  await assert.rejects(resolveHarness({ local: false, harnesses: { list: async () => [] } }, undefined, "mcp list"), (error) => {
+    assert.match(error.message, /It has no harnesses\./);
+    assert.match(error.message, /hpi mcp list -h <id\|name>/);
+    return true;
+  });
+  // An explicit harness needs nothing else, and HPI_HARNESS is the default for both kinds of daemon.
+  assert.equal(await resolveHarness(remote, "def456", "watch"), "def456");
+  process.env.HPI_HARNESS = " worker ";
+  const unlisted = { local: false, harnesses: { list: () => assert.fail("HPI_HARNESS must not list harnesses") } };
+  assert.equal(await resolveHarness(unlisted, undefined, "watch"), "worker");
+  assert.equal(await resolveHarness({ ...unlisted, local: true }, undefined, "auth list"), "worker");
+  assert.equal(await resolveHarness(unlisted, "def456", "watch"), "def456");
+  process.env.HPI_HARNESS = "  ";
+  await assert.rejects(resolveHarness(remote, undefined, "watch"), { code: "harness_required" });
 });
 
 test("conversation inference reads at most two records, follows pagination, and reports zero or multiple", async () => {

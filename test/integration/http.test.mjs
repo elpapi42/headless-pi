@@ -101,6 +101,17 @@ test("plain HTTP: routes, methods, errors, the instance header, targets in the q
   assert.equal(started.body.actual, "running");
   assert.equal((await call("POST", "/v1/harness/start", { ref: "web" })).body.id, started.body.id);
   assert.equal((await call("GET", "/v1/conversation/list?harness=missing")).status, 404);
+  // A harness's models, sign-ins and MCP servers are addressed as it is, by ID or name, never by a directory.
+  const modelList = await call("GET", "/v1/models?harness=web");
+  assert.deepEqual([modelList.status, modelList.body.map((item) => item.model)], [200, ["faux/faux-1"]]);
+  assert.deepEqual((await call("GET", `/v1/auth/list?harness=${started.body.id}`)).body, []);
+  assert.deepEqual((await call("GET", "/v1/mcp/list?harness=web")).body, []);
+  for (const path of ["/v1/models", "/v1/auth/list", "/v1/mcp/list"]) {
+    assert.equal((await call("GET", path)).status, 400, path);
+    assert.equal((await call("GET", `${path}?harness=missing`)).body.error.code, "harness_not_found", path);
+    assert.equal((await call("GET", `${path}?harness=${encodeURIComponent(project)}`)).body.error.code, "harness_not_found", path);
+    assert.equal((await call("GET", `${path}?workspace=${encodeURIComponent(project)}`)).status, 400, path);
+  }
 
   const created = await call("POST", "/v1/conversation/create?harness=web", { model: "faux/faux-1" });
   assert.equal(created.status, 200);
@@ -191,8 +202,15 @@ test("a sign-in streams its events and prompts, takes answers, and ends when its
   });
   const { project, open } = await setup(t, { models });
   const server = await open();
+  // A sign-in is a harness's: its credential is kept in the harness's directory.
+  const started = await fetch(`${server.url}/v1/harness/start`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ ref: project, name: "web" }),
+  });
+  assert.equal(started.status, 200);
   const login = (signal) =>
-    fetch(`${server.url}/v1/auth/login?workspace=${encodeURIComponent(project)}`, {
+    fetch(`${server.url}/v1/auth/login?harness=web`, {
       method: "POST",
       headers: { "content-type": "application/json", accept: "text/event-stream" },
       body: JSON.stringify({ provider: faux.provider.id }),

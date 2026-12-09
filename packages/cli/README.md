@@ -47,25 +47,27 @@ hpi send <message> [-h <harness>] [-c <conversation>] [--when-busy <follow-up|st
 hpi watch [-h <harness>] [-c <conversation>] [--tree] [--from <now|start|cursor>] [--no-follow]
 hpi compact [-h <harness>] [-c <conversation>] [--instructions <text>] [--wait]
 hpi abort [-h <harness>] [-c <conversation>] [--background]
-hpi auth login <provider> [--account <name>] [-w <dir>]
-hpi auth list [-w <dir>]
-hpi auth logout <provider> [-w <dir>]
-hpi mcp add <name> <url> [-w <dir>] [--header <name=value>] [--headers-command <cmd>] [--oauth-client-id <id>] [--oauth-client-secret <secret>] [--callback-port <port>] [--scope <scopes>] [--registration <auto|dcr|cimd>] [--auth-server-metadata-url <url>] [--grant client_credentials --token-url <url> [--token-auth-method <method>]] [--timeout <s>] [--device] [--no-login]
-hpi mcp add <name> [-w <dir>] [--env <name=value>] [--cwd <dir>] [--timeout <s>] -- <command> [args...]
-hpi mcp add-json <name> <json> [-w <dir>] [--device] [--no-login]
-hpi mcp list [-w <dir>]
-hpi mcp login <name> [-w <dir>] [--device]
-hpi mcp logout <name> [-w <dir>]
-hpi mcp remove <name> [-w <dir>]
-hpi mcp reconnect [name] [-w <dir>]
-hpi models [--provider <id>] [-w <dir>]
+hpi auth login <provider> [--account <name>] [-h <id|name>]
+hpi auth list [-h <id|name>]
+hpi auth logout <provider> [-h <id|name>]
+hpi mcp add <name> <url> [-h <id|name>] [--header <name=value>] [--headers-command <cmd>] [--oauth-client-id <id>] [--oauth-client-secret <secret>] [--callback-port <port>] [--scope <scopes>] [--registration <auto|dcr|cimd>] [--auth-server-metadata-url <url>] [--grant client_credentials --token-url <url> [--token-auth-method <method>]] [--timeout <s>] [--device] [--no-login]
+hpi mcp add <name> [-h <id|name>] [--env <name=value>] [--cwd <dir>] [--timeout <s>] -- <command> [args...]
+hpi mcp add-json <name> <json> [-h <id|name>] [--device] [--no-login]
+hpi mcp list [-h <id|name>]
+hpi mcp login <name> [-h <id|name>] [--device]
+hpi mcp logout <name> [-h <id|name>]
+hpi mcp remove <name> [-h <id|name>]
+hpi mcp reconnect [name] [-h <id|name>]
+hpi models [--provider <id>] [-h <id|name>]
 ```
 
 `harness start`, `stop`, and `destroy` accept optional positional targets. Other harness-scoped commands accept only `-h, --harness <id|name>` for explicit harness selection. `-c, --conversation <id>` selects one conversation where applicable. Quote a message containing spaces as one argument.
 
 Old positional harness forms and uppercase `-H` are rejected. Conflicting repeated target flags fail before connecting. Help uses `--help` or `hpi help`; `-h` selects a harness.
 
-Omitted harnesses resolve from an exact canonical match of the current directory, including stopped harnesses. Parent directories are not searched. `harness start` with no target starts the current directory.
+An omitted harness is `HPI_HARNESS` when it is set, and otherwise the exact canonical match of the current directory, including stopped harnesses. Parent directories are not searched. `harness start` with no target starts the current directory (with `HPI_HARNESS` set, that harness; pass `.` for the directory).
+
+The current directory names a harness only for this machine's own daemon. With a daemon elsewhere (`--url` or `HPI_URL` to another machine), a command without `-h` or `HPI_HARNESS` stops with `harness_required` and lists that daemon's harnesses, and `harness start` takes a name, an ID, or an absolute path on the daemon's machine. The CLI knows its own daemon by the address file it wrote, so `--url` to this machine's daemon changes nothing.
 
 `harness start`, `stop`, and `destroy` accept only a positional target, with no `-h` or `--harness` option. Start accepts a path, ID, or name; stop and destroy accept an ID or name. Explicit targets work from any directory and take priority over context. The CLI saves no current or last-used target.
 
@@ -150,12 +152,12 @@ Errors use stderr and a nonzero exit code. With `--json`, their existing shape i
 
 `hpi auth login openai --account work` signs in a second identity for the same provider. The account is a provider of its own, `openai@work`: use `--model openai@work/<model>`, and `hpi auth logout openai@work`. The same form works as the provider argument, `hpi auth login openai@work`. Plain `openai` stays the unnamed account. Account names use lower-case letters, digits, `.`, `_`, and `-`, start with a letter or digit, and have at most 32 characters. Providers with a dynamic model list do not support named accounts.
 
-Provider sign-ins belong to a workspace: the current directory, or `-w <dir>`. `auth login` saves the credential in the workspace's `.hpi/auth.json`, in plain text with mode 0600; the daemon is the file's only writer, and reads it on every use. A harness uses the sign-ins of its own directory and no others, so the same account in two workspaces takes two sign-ins (a saved OAuth sign-in cannot be copied: providers replace its refresh token on each refresh). Keep the file out of version control.
+Provider sign-ins belong to a harness: the one of the current directory, or `-h <id|name>`. It must be registered (`hpi harness start`) and need not be running; a directory without a harness is refused, and nothing is written in it. `auth login` saves the credential in `.hpi/auth.json` of the harness's directory, in plain text with mode 0600; the daemon is the file's only writer, and reads it on every use. A harness uses the sign-ins of its own directory and no others, so the same account in two harnesses takes two sign-ins (a saved OAuth sign-in cannot be copied: providers replace its refresh token on each refresh). Keep the file out of version control.
 
-`hpi auth list` shows each of the workspace's saved credentials' provider and type, never its secret. `hpi auth logout <provider>` removes one. A named account stops existing with its credential: conversations that use it fail until you sign in again under the same name.
+`hpi auth list` shows each of the harness's saved credentials' provider and type, never its secret. `hpi auth logout <provider>` removes one. A named account stops existing with its credential: conversations that use it fail until you sign in again under the same name.
 
-`hpi mcp` manages the MCP servers of a workspace's `.hpi/mcp.json`: the current directory, or `-w <dir>`. The daemon writes the file and reloads the workspace's running harnesses. `add` takes a URL for an HTTP server, or a command after `--` for a local one, saves the entry, and sets up what the server needs: sign-in in your browser (the daemon prints the address; with `--url` or `HPI_URL` the CLI receives the browser's redirect on your machine for the daemon, as `auth login` does, and if it cannot, you paste the address your browser was sent to), a device code with `--device`, or a key, for which it asks the header, the scheme, and the key, hidden. `--no-login` only saves and tests. `${NAME}` in headers, URLs, commands, and `--env` values is the daemon's environment variable, expanded when connecting. `list` shows each server's target, authentication, status in a running harness (`not running` without one), and tool count, never a secret. `login` signs in again, `logout` forgets tokens, `remove` deletes the entry, and `reconnect` reads the file again and reconnects one server or all. Like `auth login`, `add` and `login` accept `--json` with structured prompts on stderr and answers on stdin.
+`hpi mcp` manages the MCP servers of a harness, kept in `.hpi/mcp.json` of its directory: the harness of the current directory, or `-h <id|name>`, registered and running or not. The daemon writes the file and reloads the harness when it runs. `add` takes a URL for an HTTP server, or a command after `--` for a local one, saves the entry, and sets up what the server needs: sign-in in your browser (the daemon prints the address; with `--url` or `HPI_URL` the CLI receives the browser's redirect on your machine for the daemon, as `auth login` does, and if it cannot, you paste the address your browser was sent to), a device code with `--device`, or a key, for which it asks the header, the scheme, and the key, hidden. `--no-login` only saves and tests. `${NAME}` in headers, URLs, commands, and `--env` values is the daemon's environment variable, expanded when connecting. `list` shows each server's target, authentication, status when the harness runs (`not running` otherwise), and tool count, never a secret. `login` signs in again, `logout` forgets tokens, `remove` deletes the entry, and `reconnect` reads the file again and reconnects one server or all. Like `auth login`, `add` and `login` accept `--json` with structured prompts on stderr and answers on stdin.
 
-`hpi models` lists the chat models a workspace can use (the current directory, or `-w <dir>`), with the `provider/model` value that `--model` accepts, the context window, the output limit, reasoning support, and input types. A provider is configured for a workspace when the workspace has a saved credential for it, or when the daemon's own environment configures it (an API key variable, or ambient credentials), which then holds for every workspace; a saved credential wins. The daemon's environment is the systemd service's, not your shell's.
+`hpi models` lists the chat models a harness can use (the one of the current directory, or `-h <id|name>`), with the `provider/model` value that `--model` accepts, the context window, the output limit, reasoning support, and input types. A provider is configured for a harness when its directory has a saved credential for it, or when the daemon's own environment configures it (an API key variable, or ambient credentials), which then holds for every harness; a saved credential wins. The daemon's environment is the systemd service's, not your shell's.
 
 Closing the CLI does not stop harnesses or accepted work. Use `hpi daemon restart` to reload extensions and configuration. Use `hpi daemon stop` to stop the daemon and uninstall its boot service. Restart disconnects existing SDK clients and watchers. Read logs with `journalctl --user -u hpi.service`.

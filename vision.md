@@ -26,7 +26,7 @@ Communication
 
 Clients reach the daemon over HTTP (since 2026-12-08; ZeroMQ IPC before). The API is specified in HTTP.md.
 
-- One route per CLI command (`/v1/<group>/<command>`): GET for reads, POST for changes, targets (harness, conversation, workspace) in the query, options in the query for GET and in a JSON body for POST.
+- One route per CLI command (`/v1/<group>/<command>`): GET for reads, POST for changes, targets (harness, conversation) in the query, options in the query for GET and in a JSON body for POST.
 - The SDK is an HTTP client, and the CLI is an SDK client. Any other program may call the API directly.
 - The daemon calls its hosted Pi Durable harnesses directly in the same process. No daemon-to-harness transport is required.
 - Multiple clients can interact with and observe the same harness concurrently.
@@ -67,7 +67,7 @@ Default:
 - LMDB: Desired harness configuration, ordered activity references, supplemental activity payloads, and cursor metadata, owned exclusively by the daemon.
 - SQLite: Isolated Pi Durable storage for each harness.
 - Runtime: The daemon's lock and address file live in a private per-user runtime directory, separate from state storage.
-- Auth: The installation's ID for provider sign-ins. Provider credentials are not here: each workspace keeps its own in "<workspace>/.hpi/auth.json".
+- Auth: The installation's ID for provider sign-ins. Provider credentials are not here: each harness keeps its own in ".hpi/auth.json" of its directory.
 
 Only the daemon opens LMDB and Pi Durable storage. The SDK requests state and operations over HTTP. The CLI accesses them through the SDK.
 
@@ -79,7 +79,7 @@ Configuration resolution:
 
 An explicit different location conflicts with an already running daemon and returns "state_dir_conflict". When the service is stopped, an explicit location can replace its saved configuration without moving or deleting previous data. Automatic data migration and multiple daemons for one user are outside MVP scope. Only the SDK's "startDaemon" bootstrap accepts "stateDir"; connected clients have no state-directory option. "HPI_STATE_DIR" is not a client configuration mechanism.
 
-Paths are canonicalized. Relative harness paths resolve from the SDK or CLI caller's current directory, which the SDK sends; paths always name the daemon's machine. The state directory and runtime directory must have restrictive local permissions.
+Paths are canonicalized. Relative harness paths resolve from the SDK or CLI caller's current directory, which the SDK sends only to its own machine's daemon; paths always name the daemon's machine, and the only path a client sends is the directory of a harness to start. The state directory and runtime directory must have restrictive local permissions.
 
 Minimal registry schema
 
@@ -132,7 +132,7 @@ Each extension describes its own tools in its prompt sections when it needs to; 
 
 "codemode" brings Pi Durable's code mode extension, built with "createCodemodeExtension()" and the QuickJS worker sandbox of "@earendil-works/pi-codemode", with its "models" (classify, generateImages, the catalog), so upstream changes to scripts arrive with a Pi Durable update. Two things change: Pi Durable's "codemode" section, which lists tool declarations, is replaced by a tagged "codemode" section of guidance on working in scripts (round trips, finding tools, what a script can do), and the two passages of the tool's description that point at that list are rewritten. "guidance": false leaves the section out. When Pi Durable rewrites those passages, nothing is replaced and the tests fail.
 
-"mcp" connects the MCP servers of "<cwd>/.hpi/mcp.json" with "@earendil-works/pi-mcp": stdio and streamable HTTP, with static headers, a "headersCommand" whose JSON output becomes headers, OAuth tokens, or the client credentials grant. Credentials are per workspace and live in the file in plain text, which the daemon alone writes, atomically and with mode 0600; OAuth tokens and registered clients are in each entry's "oauth.state". Servers connect in parallel at harness start, which waits for them at most 15 seconds; a failed server does not fail the harness, is retried in the background with backoff unless it needs credentials, and its tools appear in running conversations when it connects: the extension installs a new version of itself in the registry, unless a local "mcp" extension replaced it. Tools are "mcp__<server>__<tool>" with "replay: unsafe" and "callers" from the settings (default "tools"). Failures return "{ error }". The tagged "mcp" section says how scripts find a server's tools and lists each server with its tool prefix, count, title and description (from its "initialize"), or why it is not connected, then the "instructions" of each connected server, up to 4 KB each. "hpi mcp add, add-json, list, login, logout, remove, reconnect" and the SDK's "client.mcp" write the file through the daemon, which reloads the workspace's running harnesses, and relay sign-in like "hpi auth login". "add" saves the entry first, then probes: an HTTP server refusing a token-less "initialize" with OAuth metadata gets browser sign-in (loopback redirect, or the pasted address; client from configuration, a Client ID Metadata Document, dynamic registration, or one the person registers) or, with "--device", the device authorization grant; without metadata the daemon asks for a key header. The Client ID Metadata Documents are served by the Cloudflare Worker in "packages/oauth" at "https://hpi.elpapi42.com/oauth/client.json", and "/oauth/<callback ID>/client.json" for authorization servers that do not send "iss"; their URLs are client IDs and must never change. "HPI_MCP_CLIENT_METADATA_URL" points the daemon at other documents.
+"mcp" connects the MCP servers of "<cwd>/.hpi/mcp.json" with "@earendil-works/pi-mcp": stdio and streamable HTTP, with static headers, a "headersCommand" whose JSON output becomes headers, OAuth tokens, or the client credentials grant. Credentials are per workspace and live in the file in plain text, which the daemon alone writes, atomically and with mode 0600; OAuth tokens and registered clients are in each entry's "oauth.state". Servers connect in parallel at harness start, which waits for them at most 15 seconds; a failed server does not fail the harness, is retried in the background with backoff unless it needs credentials, and its tools appear in running conversations when it connects: the extension installs a new version of itself in the registry, unless a local "mcp" extension replaced it. Tools are "mcp__<server>__<tool>" with "replay: unsafe" and "callers" from the settings (default "tools"). Failures return "{ error }". The tagged "mcp" section says how scripts find a server's tools and lists each server with its tool prefix, count, title and description (from its "initialize"), or why it is not connected, then the "instructions" of each connected server, up to 4 KB each. "hpi mcp add, add-json, list, login, logout, remove, reconnect" and the SDK's "client.mcp" write the file through the daemon, which reloads the harness when it runs, and relay sign-in like "hpi auth login". They name the harness as every command does, and it need not be running. "add" saves the entry first, then probes: an HTTP server refusing a token-less "initialize" with OAuth metadata gets browser sign-in (loopback redirect, or the pasted address; client from configuration, a Client ID Metadata Document, dynamic registration, or one the person registers) or, with "--device", the device authorization grant; without metadata the daemon asks for a key header. The Client ID Metadata Documents are served by the Cloudflare Worker in "packages/oauth" at "https://hpi.elpapi42.com/oauth/client.json", and "/oauth/<callback ID>/client.json" for authorization servers that do not send "iss"; their URLs are client IDs and must never change. "HPI_MCP_CLIENT_METADATA_URL" points the daemon at other documents.
 
 A built-in extension that brings tools reads "callers" from its section of ".hpi/config.json" and gives it to all of its tools: a non-empty array of "model" and "tools", as Pi Durable defines it. Unset leaves the tools callable by both. Any other value prevents startup with the file path and the key. Extensions without tools do not read it.
 
@@ -196,7 +196,9 @@ Harness-scoped commands share CLI target resolution through the public SDK. Expl
 
 Single-conversation operations accept "-c, --conversation <id>". "watch" uses the conversation flag as a filter. Old positional harness forms and "-H" are rejected. Conflicting repeated target flags fail before connecting. Help uses "--help" or "hpi help". Target parsing remains in the CLI; the SDK requires an explicit harness reference.
 
-An omitted harness matches the canonical current directory exactly against registered harness directories, including stopped harnesses. Do not search parent directories or save a current or last-used target.
+An omitted harness is "HPI_HARNESS" when it is set. Otherwise it matches the canonical current directory exactly against registered harness directories, including stopped harnesses. Do not search parent directories or save a current or last-used target.
+
+The current directory names a harness only for this machine's own daemon: the one whose instance ID is in the local address file, however the client got its address ("client.local" in the SDK). With any other daemon the CLI never uses or sends the current directory: a command without "-h" or "HPI_HARNESS" fails with "harness_required" and the daemon's harnesses, and "harness start" takes a name, an ID, or an absolute path on the daemon's machine.
 
 "harness start" with no target starts the current directory. Its positional target accepts a path, ID, or name. "harness stop" and "harness destroy" accept a positional ID or name, or infer the harness from the current directory when omitted. None of these three commands accepts "-h" or "--harness".
 
@@ -354,22 +356,22 @@ Map to Pi Durable's native compaction and abort operations.
 
 Provider authentication
 
-hpi auth login <provider> [--account <name>] [-w <dir>]
-hpi auth list [-w <dir>]
-hpi auth logout <provider> [-w <dir>]
-hpi models [--provider <id>] [-w <dir>]
+hpi auth login <provider> [--account <name>] [-h <id|name>]
+hpi auth list [-h <id|name>]
+hpi auth logout <provider> [-h <id|name>]
+hpi models [--provider <id>] [-h <id|name>]
 
 Use pi-ai's supported OAuth and API-key authentication mechanisms.
 
-Provider sign-ins belong to a workspace, as its MCP servers do: "<workspace>/.hpi/auth.json" holds one pi-ai credential per provider ID, in plain text with mode 0600, written only by the daemon and read on every use. The daemon builds one model registry per workspace over that file, and a harness gets the registry of its own directory, so it can use its workspace's sign-ins and no others. There is no daemon-wide store and no fallback to one. The commands take the workspace as "-w <dir>", default the current directory. A provider with no saved credential can still be configured by the daemon's environment, as pi-ai does it, for every workspace.
+Provider sign-ins belong to a harness, as its MCP servers do, and are kept in its directory: ".hpi/auth.json" there holds one pi-ai credential per provider ID, in plain text with mode 0600, written only by the daemon and read on every use. The daemon builds one model registry per harness directory over that file, and a harness gets the registry of its own directory, so it can use its own sign-ins and no others. There is no daemon-wide store and no fallback to one. "hpi auth", "hpi models" and "hpi mcp" take the harness as every command does ("-h <id|name>", "HPI_HARNESS", or the current directory's), and so do their routes and SDK calls: no request names a directory, which keeps them usable from another machine. The harness must be registered and need not run; a directory without a harness is refused. A provider with no saved credential can still be configured by the daemon's environment, as pi-ai does it, for every harness.
 
 pi-ai keeps one credential per provider ID. A named account is therefore a provider of its own, "<provider>@<name>", that reuses the base provider's authentication, model catalog, and request handling. Its models are listed under the account ID, and requests reach the base provider under the base ID, so provider-specific request behavior is unchanged. An account exists exactly while its credential does: the daemon restores accounts from saved credentials before harnesses recover, and logout removes both. There is no rotation, pooling, or fallback between accounts.
 
-"hpi models" lists the chat models a workspace can use: those of providers with a saved credential in the workspace, or with configuration in the daemon's environment.
+"hpi models" lists the chat models a harness can use: those of providers with a saved credential in its directory, or with configuration in the daemon's environment.
 
-Credentials persist in their workspace and are available to its harness only. Registry metadata must not contain raw access tokens.
+Credentials persist in the harness's directory and are available to that harness only. Registry metadata must not contain raw access tokens.
 
-The daemon owns each workspace's pi-ai credential store and serializes its credential updates and token refresh. The SDK handles authentication interaction with the daemon. Human CLI login uses Inquirer menus and readable browser instructions on stderr. It requires a terminal when a prompt needs input. With "--json", interaction requests use structured stderr and answers come from stdin. Credentials are never printed, and stdout contains only the final result.
+The daemon owns each harness's pi-ai credential store and serializes its credential updates and token refresh. The SDK handles authentication interaction with the daemon. Human CLI login uses Inquirer menus and readable browser instructions on stderr. It requires a terminal when a prompt needs input. With "--json", interaction requests use structured stderr and answers come from stdin. Credentials are never printed, and stdout contains only the final result.
 
 Human selection uses arrow keys and Enter. JSON interaction uses the option IDs from the prompt. Secret input and manual callback codes stay hidden, and cancellation restores terminal state. The daemon supplies native provider login options with the app name "Headless Pi" and a stable UUID persisted as "auth/.device-id". OpenAI account OAuth requires this installation identity. It is not part of the LMDB registry.
 
@@ -389,7 +391,7 @@ Total: 12 CLI commands.
 
 The SDK provides the same operations as the CLI:
 
-- Connect to the daemon at `--url`, `HPI_URL`, or the address the user's local daemon wrote in its runtime directory.
+- Connect to the daemon at `--url`, `HPI_URL`, or the address the user's local daemon wrote in its runtime directory. Take the default harness from `HPI_HARNESS`.
 - Discover and manage harnesses.
 - Create, list, and fork conversations.
 - Submit instructions with delivery semantics.
@@ -416,10 +418,10 @@ The SDK and CLI are independently distributed packages, configured locally as "@
 | "watch(ref, options?)" | Optional "conversationId", "tree", "from", and "follow". Tree mode requires a conversation ID. Resolves after subscription acknowledgment to an "AsyncIterable<Activity>" with "close()". |
 | "compact(ref, conversationId, options?)" | Optional "instructions" and "wait". |
 | "abort(ref, conversationId, options?)" | Optional "background" includes background tasks in the abort. |
-| "auth.login(workspace, provider, interaction, options?)" | Interaction callbacks handle authorization URLs and input requests before the final result. Optional "account" signs in "provider@account". |
-| "auth.list(workspace)" | The workspace's saved credentials as provider and type, without secrets. |
-| "auth.logout(workspace, provider)" | Removes a saved credential, and the named account that owns it. |
-| "models.list(workspace, options?)" | Chat models of the providers configured for the workspace. Optional "provider" restricts the list. |
+| "auth.login(harness, provider, interaction, options?)" | Interaction callbacks handle authorization URLs and input requests before the final result. Optional "account" signs in "provider@account". |
+| "auth.list(harness)" | The harness's saved credentials as provider and type, without secrets. |
+| "auth.logout(harness, provider)" | Removes a saved credential, and the named account that owns it. |
+| "models.list(harness, options?)" | Chat models of the providers configured for the harness. Optional "provider" restricts the list. |
 | "close()" | Closes this SDK client's subscriptions and connection. |
 
 Every client method that accepts a harness reference resolves either its six-character ID or its registered name through the daemon. A script can address an existing harness without creating or starting it. An unknown reference returns an explicit error, and execution against a stopped harness fails without changing desired state.

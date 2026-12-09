@@ -132,6 +132,9 @@ test("a client that names the daemon's address catches the sign-in redirect on i
   server = await Server.open(join(directory, "state"), { models });
   remote = await connect({ url: server.url });
   local = await connect();
+  await local.harnesses.start(workspace, { name: "signin" });
+  // Both reach this machine's own daemon; only the one given its address acts as a client on another machine.
+  assert.deepEqual([remote.local, local.local], [true, true]);
   const begin = async (state) => {
     const port = await freePort();
     Object.assign(flow, { state, redirect: `http://localhost:${port}/auth/callback`, pasted: [], promptAfterBrowser: undefined });
@@ -153,7 +156,7 @@ test("a client that names the daemon's address catches the sign-in redirect on i
         pages.done = await first;
       })();
     });
-    const credential = await remote.auth.login(workspace, "faux", human);
+    const credential = await remote.auth.login("signin", "faux", human);
     assert.equal(credential.type, "oauth");
     await waitFor(() => pages.done, "the browser's page");
     // The daemon got the address on the redirect URI the link named, whichever name the browser used.
@@ -183,7 +186,7 @@ test("a client that names the daemon's address catches the sign-in redirect on i
       done = page(`${callback}?code=GOOD&state=state-2`);
       setTimeout(arrived, 100);
     });
-    await remote.auth.login(workspace, "faux", human);
+    await remote.auth.login("signin", "faux", human);
     assert.deepEqual(human.seen.prompts, []);
     assert.equal((await done).status, 200);
   });
@@ -192,7 +195,7 @@ test("a client that names the daemon's address catches the sign-in redirect on i
     const { port, callback } = await begin("state-3");
     let failed;
     const wrongCode = person(() => (failed = page(`${callback}?code=WRONG&state=state-3`)));
-    await assert.rejects(remote.auth.login(workspace, "faux", wrongCode), (error) => error.code === "auth_failed");
+    await assert.rejects(remote.auth.login("signin", "faux", wrongCode), (error) => error.code === "auth_failed");
     const failure = await failed;
     assert.equal(failure.status, 502);
     assert.match(failure.html, /<h1>Authentication failed<\/h1>/);
@@ -204,7 +207,7 @@ test("a client that names the daemon's address catches the sign-in redirect on i
     const refused = await begin("state-4");
     let denied;
     const refusing = person(() => (denied = page(`${refused.callback}?error=access_denied&error_description=The+user+said+no&state=state-4`)));
-    await assert.rejects(remote.auth.login(workspace, "faux", refusing), (error) => error.code === "auth_failed");
+    await assert.rejects(remote.auth.login("signin", "faux", refusing), (error) => error.code === "auth_failed");
     const denial = await denied;
     assert.equal(denial.status, 400);
     assert.match(denial.html, /Sign-in failed\./);
@@ -230,7 +233,7 @@ test("a client that names the daemon's address catches the sign-in redirect on i
         return `${flow.redirect}?code=GOOD&state=state-5`;
       },
     );
-    await remote.auth.login(workspace, "faux", pasting);
+    await remote.auth.login("signin", "faux", pasting);
     assert.deepEqual(pasting.seen.prompts, ["manual_code"]);
     for (const other of taken) {
       other.closeAllConnections();
@@ -245,7 +248,7 @@ test("a client that names the daemon's address catches the sign-in redirect on i
         abort.abort();
       });
     });
-    await assert.rejects(remote.auth.login(workspace, "faux", { ...leaving, signal: abort.signal }), (error) => error.code === "auth_cancelled");
+    await assert.rejects(remote.auth.login("signin", "faux", { ...leaving, signal: abort.signal }), (error) => error.code === "auth_cancelled");
     assert.equal(await listening("127.0.0.1", second.port), false);
     assert.equal(await listening("[::1]", second.port), false);
   });
@@ -260,7 +263,7 @@ test("a client that names the daemon's address catches the sign-in redirect on i
         return `${flow.redirect}?code=GOOD&state=state-7`;
       },
     );
-    await local.auth.login(workspace, "faux", human);
+    await local.auth.login("signin", "faux", human);
     assert.deepEqual(open, [false, false]);
   });
 
@@ -280,7 +283,7 @@ test("a client that names the daemon's address catches the sign-in redirect on i
         return page(location);
       })();
     });
-    const added = await remote.mcp.add(workspace, "tracker", { url: oauth.url, oauth: { callbackUrl: `http://localhost:${port}/callback` } }, human);
+    const added = await remote.mcp.add("signin", "tracker", { url: oauth.url, oauth: { callbackUrl: `http://localhost:${port}/callback` } }, human);
     assert.equal(added.status, "connected", added.error);
     assert.deepEqual([added.auth, added.signedIn], ["oauth", true]);
     assert.deepEqual([human.seen.prompts, human.seen.withdrawn], [["manual_code"], 1]);
@@ -291,7 +294,7 @@ test("a client that names the daemon's address catches the sign-in redirect on i
     // The daemon's own listener, which a browser on its machine reaches, now answers with that page too.
     let direct;
     const near = person((link) => (direct = page(link)));
-    const second = await local.mcp.add(workspace, "second", { url: oauth.url }, near);
+    const second = await local.mcp.add("signin", "second", { url: oauth.url }, near);
     assert.equal(second.signedIn, true);
     const shown = await direct;
     assert.deepEqual([shown.status, shown.type], [200, "text/html; charset=utf-8"]);

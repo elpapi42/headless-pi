@@ -202,6 +202,8 @@ export class Connection implements Client {
   private readonly prompts = new Set<AbortController>();
   /** The daemon's address was given (`url` or `HPI_URL`), so it may be on another machine. */
   private named = false;
+  /** The connected daemon is this machine's own, however its address was found. */
+  local = false;
   /**
    * `url` is the daemon's address; without it, `HPI_URL`, then the address the local daemon wrote in the runtime
    * directory. `local` uses only the local daemon's address.
@@ -233,6 +235,8 @@ export class Connection implements Client {
     this.agent = parsed.protocol === "https:" ? new HttpsAgent({ keepAlive: false }) : new HttpAgent({ keepAlive: false });
     const info = await this.rpc<DaemonInfo>("health", {}, Math.min(this.timeoutMs, 3000));
     this.instance = info.instanceId;
+    // A daemon reached by a given address is this machine's own when it is the one that wrote the local address file.
+    this.local = local !== undefined || (await localDaemon().catch(() => undefined))?.instanceId === info.instanceId;
     // An idle client still learns that the daemon stopped or restarted, and closes, as a lost connection does.
     this.heartbeat = setInterval(() => {
       if (this.pinging || this.closed || this.expecting) return;
@@ -493,7 +497,9 @@ export class Connection implements Client {
     },
   };
   readonly harnesses: Client["harnesses"] = {
-    start: (ref, options = {}) => this.rpc("harness.start", { ref, ...options, baseDir: process.cwd() }),
+    // A relative path is relative to this process's directory, which only this machine's own daemon can see.
+    start: (ref, options = {}) =>
+      this.rpc("harness.start", { ref, ...options, ...(this.local ? { baseDir: process.cwd() } : {}) }),
     list: () => this.rpc("harness.list", {}),
     stop: (ref) => this.rpc("harness.stop", { ref }),
     destroy: (ref) => this.rpc("harness.destroy", { ref }),
@@ -552,13 +558,13 @@ export class Connection implements Client {
     }
   };
   readonly auth: Client["auth"] = {
-    login: (workspace, provider, interaction, options = {}) =>
-      this.interactive("auth.login", { workspace, provider, ...options }, interaction),
-    list: (workspace) => this.rpc("auth.list", { workspace }),
-    logout: (workspace, provider) => this.rpc("auth.logout", { workspace, provider }),
+    login: (ref, provider, interaction, options = {}) =>
+      this.interactive("auth.login", { ref, provider, ...options }, interaction),
+    list: (ref) => this.rpc("auth.list", { ref }),
+    logout: (ref, provider) => this.rpc("auth.logout", { ref, provider }),
   };
   readonly models: Client["models"] = {
-    list: (workspace, options = {}) => this.rpc("models.list", { workspace, ...options }),
+    list: (ref, options = {}) => this.rpc("models.list", { ref, ...options }),
   };
   /**
    * Runs a sign-in, whose answer is a stream of events: progress for `interaction.notify`, prompts for
@@ -673,15 +679,15 @@ export class Connection implements Client {
     throw new HpiError("connection_lost", "The sign-in's connection to the daemon was lost");
   }
   readonly mcp: Client["mcp"] = {
-    list: (workspace) => this.rpc("mcp.list", { workspace }),
-    add: (workspace, name, server, interaction, options = {}) =>
-      this.interactive("mcp.add", { workspace, name, server, ...options }, interaction),
-    login: (workspace, name, interaction, options = {}) =>
-      this.interactive("mcp.login", { workspace, name, ...options }, interaction),
-    logout: (workspace, name) => this.rpc("mcp.logout", { workspace, name }, 0),
-    remove: (workspace, name) => this.rpc("mcp.remove", { workspace, name }, 0),
-    reconnect: (workspace, name) =>
-      this.rpc("mcp.reconnect", { workspace, ...(name === undefined ? {} : { name }) }, 0),
+    list: (ref) => this.rpc("mcp.list", { ref }),
+    add: (ref, name, server, interaction, options = {}) =>
+      this.interactive("mcp.add", { ref, name, server, ...options }, interaction),
+    login: (ref, name, interaction, options = {}) =>
+      this.interactive("mcp.login", { ref, name, ...options }, interaction),
+    logout: (ref, name) => this.rpc("mcp.logout", { ref, name }, 0),
+    remove: (ref, name) => this.rpc("mcp.remove", { ref, name }, 0),
+    reconnect: (ref, name) =>
+      this.rpc("mcp.reconnect", { ref, ...(name === undefined ? {} : { name }) }, 0),
   };
 }
 /**

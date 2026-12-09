@@ -18,7 +18,7 @@ test(
     const directory = await mkdtemp(join(tmpdir(), "hpi-tty-auth-"));
     const previous = process.env.XDG_RUNTIME_DIR;
     process.env.XDG_RUNTIME_DIR = join(directory, "run");
-    // The workspace the sign-ins belong to; the CLI below runs in it, so it is its default workspace.
+    // The directory of the harness the sign-ins belong to; the CLI below runs in it, so that is its default harness.
     const project = join(directory, "project");
     await mkdir(project);
     const credentials = new Credentials(project);
@@ -80,6 +80,10 @@ test(
     let server;
     try {
       server = await Server.open(join(directory, "state"), { models });
+      // Sign-ins are managed through a harness; the CLI finds the one of the directory it runs in.
+      const setup = await connect();
+      await setup.harnesses.start(project, { name: "tty" });
+      await setup.close();
       const fixture = new URL("../fixtures/tty-auth.py", import.meta.url)
         .pathname;
       const cli = new URL("../../packages/cli/dist/main.js", import.meta.url)
@@ -127,7 +131,7 @@ test(
     const directory = await mkdtemp(join(tmpdir(), "hpi-auth-"));
     const previous = process.env.XDG_RUNTIME_DIR;
     process.env.XDG_RUNTIME_DIR = join(directory, "run");
-    // The workspace the sign-ins belong to; the CLI below runs in it, so it is its default workspace.
+    // The directory of the harness the sign-ins belong to; the CLI below runs in it, so that is its default harness.
     const project = join(directory, "project");
     await mkdir(project);
     const credentials = new Credentials(project);
@@ -158,7 +162,9 @@ test(
     try {
       server = await Server.open(join(directory, "state"), { models });
       client = await connect();
-      const result = await client.auth.login(project, "faux", {
+      // Sign-ins are managed through a harness: they are kept in its directory.
+      await client.harnesses.start(project, { name: "signin" });
+      const result = await client.auth.login("signin", "faux", {
         prompt: async (prompt) => {
           assert.equal(prompt.type, "secret");
           return "sdk-synthetic-secret";
@@ -178,7 +184,7 @@ test(
         .pathname;
       const child = spawn(
         process.execPath,
-        [cli, "--json", "auth", "login", "faux", "-w", project],
+        [cli, "--json", "auth", "login", "faux", "-h", "signin"],
         {
           env: process.env,
           stdio: ["pipe", "pipe", "pipe"],
@@ -236,7 +242,7 @@ test(
       const abort = new AbortController();
       let prompted;
       const promptReady = new Promise((resolve) => (prompted = resolve));
-      const cancelling = client.auth.login(project, "faux", {
+      const cancelling = client.auth.login("signin", "faux", {
         signal: abort.signal,
         prompt: async () => {
           prompted();
@@ -249,12 +255,13 @@ test(
         (error) => error.code === "auth_cancelled",
       );
       await promptReady;
-      assert.deepEqual(await client.harnesses.list(), []);
+      // The daemon answers other requests while a sign-in waits.
+      assert.deepEqual((await client.harnesses.list()).map((item) => item.name), ["signin"]);
       abort.abort();
       await cancelled;
       fail = true;
       await assert.rejects(
-        client.auth.login(project, "faux", {
+        client.auth.login("signin", "faux", {
           prompt: async () => "must-never-leak",
           notify() {},
         }),

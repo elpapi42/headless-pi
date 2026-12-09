@@ -36,15 +36,34 @@ export async function resolveHarness(
   defaultToDirectory = false,
 ): Promise<string> {
   if (ref !== undefined) return ref;
-  const cwd = await currentDirectory();
+  // The default harness, for a daemon whose paths the current directory does not name.
+  const preset = process.env.HPI_HARNESS?.trim();
+  if (preset) return preset;
   const registered = await client.harnesses.list();
+  const selector = usage.startsWith("harness ") ? "" : "-h ";
+  if (!client.local) {
+    // The current directory is a path on this machine, and the daemon is not this machine's own.
+    const candidates = registered.map(({ id, name, cwd }: HarnessInfo) => ({ id, ...(name ? { name } : {}), cwd }));
+    const example = `hpi ${usage} ${selector}${candidates[0] ? shellArgument(candidates[0].name ?? candidates[0].id) : "<id|name>"}`;
+    throw new HpiError(
+      "harness_required",
+      `This daemon is not this machine's own, so the current directory does not name one of its harnesses.${
+        candidates.length
+          ? ` Its harnesses: ${candidates.map((item) => `${item.id}${item.name ? ` (${item.name})` : ""}`).join(", ")}.`
+          : " It has no harnesses."
+      } Name one: ${example}, or set HPI_HARNESS.${
+        defaultToDirectory ? " To start a new one, give an absolute path on the daemon's machine." : ""
+      }`,
+      { candidates, example },
+    );
+  }
+  const cwd = await currentDirectory();
   const matches = registered.filter((item) => item.cwd === cwd);
   if (matches.length === 1) return matches[0]!.id;
   if (!matches.length && defaultToDirectory) return cwd;
   const candidates = (matches.length ? matches : registered).map(
     ({ id, name, cwd }: HarnessInfo) => ({ id, ...(name ? { name } : {}), cwd }),
   );
-  const selector = usage.startsWith("harness ") ? "" : "-h ";
   const example = `hpi ${usage} ${selector}${candidates[0] ? shellArgument(candidates[0].id) : "<id|name>"}`;
   const choices = candidates.length
     ? ` Available harnesses: ${candidates.map((item) => `${item.id}${item.name ? ` (${item.name})` : ""}`).join(", ")}.`

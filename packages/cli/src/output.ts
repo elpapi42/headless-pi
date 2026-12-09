@@ -102,7 +102,7 @@ export function conversations(page: ConversationPage, ref: string): string {
 }
 export function credentials(items: CredentialInfo[]): string {
   if (!items.length)
-    return "No saved credentials in this workspace. Sign in with: hpi auth login <provider> (-w <dir> for another workspace)";
+    return "This harness has no saved credentials. Sign in with: hpi auth login <provider> (-h <id|name> for another harness)";
   return table(
     ["PROVIDER", "TYPE"],
     items.map((item) => [
@@ -150,7 +150,7 @@ export function mcpServer(item: McpServerInfo, done: string): string {
 }
 export function models(items: ModelInfo[]): string {
   if (!items.length)
-    return "No models in this workspace. Sign in to a provider with: hpi auth login <provider> (-w <dir> for another workspace)";
+    return "This harness has no models. Sign in to a provider with: hpi auth login <provider> (-h <id|name> for another harness)";
   return table(
     ["MODEL", "NAME", "CONTEXT", "MAX OUTPUT", "REASONING", "INPUT"],
     items.map((item) => [
@@ -174,10 +174,10 @@ export function sent(
   if (receipt.settlement.status === "done") return `${identity} completed.`;
   const detail = (receipt.settlement as { detail?: unknown }).detail;
   const said = typeof detail === "string" && detail ? ` (${plain(detail)})` : "";
-  // pi-ai's words for a provider the harness's workspace has no sign-in for.
+  // pi-ai's words for a provider the harness has no sign-in for.
   const provider = typeof detail === "string" ? /^Provider is not configured: (\S+)$/.exec(detail)?.[1] : undefined;
   const hint = provider
-    ? ` Sign the harness's workspace in with: hpi auth login ${plain(shellArgument(provider))} -w <its directory>`
+    ? ` Sign the harness in with: hpi auth login ${plain(shellArgument(provider))} -h ${plain(shellArgument(harness))}`
     : "";
   return `${identity} ended without an answer: ${plain(receipt.settlement.reason)}${said}.${hint}`;
 }
@@ -251,7 +251,7 @@ export function failure(detail: ErrorInfo): string {
     activity_overflow:
       "Subscribe again with hpi watch. Activity has no replay.",
     auth_failed: "Check the provider and try hpi auth login <provider> again.",
-    credential_not_found: "List the workspace's saved credentials with: hpi auth list (-w <dir> for another workspace)",
+    credential_not_found: "List the harness's saved credentials with: hpi auth list (-h <id|name> for another harness)",
   };
   const request =
     detail.code === "delivery_uncertain" &&

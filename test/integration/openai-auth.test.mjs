@@ -23,9 +23,10 @@ test(
       for (let attempt = 0; attempt < 2; attempt++) {
         server = await Server.open(state);
         client = await connect();
+        await client.harnesses.start(project, { name: "signin" });
         const abort = new AbortController();
         let authorization;
-        const login = client.auth.login(project, "openai", {
+        const login = client.auth.login("signin", "openai", {
           signal: abort.signal,
           prompt: async (prompt) =>
             prompt.type === "select" ? "oauth" : new Promise(() => {}),

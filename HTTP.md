@@ -9,6 +9,7 @@ By default the daemon listens on `127.0.0.1:24744`, so only this machine reaches
 - The daemon listens on `--listen <host:port>` (`hpi daemon start --listen`, saved in the service; first default `127.0.0.1:24744`). Port `0` picks a free port.
 - The running daemon writes its address to `$XDG_RUNTIME_DIR/hpi/daemon.json` (mode 0600). Clients on the same machine read it there.
 - Clients elsewhere use `HPI_URL`, `hpi --url`, or `connect({ url })`. These come before the local file.
+- A client knows the daemon is its own machine's when the daemon it reached is the one that wrote that file (the same `instanceId`), however it got the address; the SDK shows it as `client.local`. Only then do paths of the client's machine mean anything to the daemon: the CLI takes the harness of the current directory, and `hpi harness start` registers it. With any other daemon the CLI needs the harness named, with `-h` or `HPI_HARNESS`, and starts a new one only from an absolute path on the daemon's machine.
 
 ## Security
 
@@ -50,7 +51,7 @@ Other users of the daemon's machine can reach `127.0.0.1`. On a shared machine, 
 
 ## Routes
 
-Each route is a CLI command: `hpi harness stop` is `POST /v1/harness/stop`. Commands that only read use `GET`, and all others use `POST`; any other method gets 405. The targets that the CLI takes as `-h`, `-c` and `-w` go in the query, as `harness` (id or name), `conversation` (id) and `workspace` (an absolute path on the daemon's machine). A `GET` takes its options in the query too. A `POST` takes them in a JSON body; an empty body is `{}`. An unknown query parameter or body field is refused with `invalid_request`.
+Each route is a CLI command: `hpi harness stop` is `POST /v1/harness/stop`. Commands that only read use `GET`, and all others use `POST`; any other method gets 405. The targets that the CLI takes as `-h` and `-c` go in the query, as `harness` (id or name) and `conversation` (id). A `GET` takes its options in the query too. A `POST` takes them in a JSON body; an empty body is `{}`. An unknown query parameter or body field is refused with `invalid_request`.
 
 | CLI | Route | Query | Body |
 | --- | --- | --- | --- |
@@ -69,20 +70,21 @@ Each route is a CLI command: `hpi harness stop` is `POST /v1/harness/stop`. Comm
 | `hpi watch` | `GET /v1/watch` | `harness`, `conversation?`, `tree?`, `from?`, `follow?` | |
 | `hpi compact` | `POST /v1/compact` | `harness`, `conversation` | `{ instructions?, wait? }` |
 | `hpi abort` | `POST /v1/abort` | `harness`, `conversation` | `{ background? }` |
-| `hpi models` | `GET /v1/models` | `workspace`, `provider?` | |
-| `hpi auth list` | `GET /v1/auth/list` | `workspace` | |
-| `hpi auth login` | `POST /v1/auth/login` (events) | `workspace` | `{ provider, account? }` |
-| `hpi auth logout` | `POST /v1/auth/logout` | `workspace` | `{ provider }` |
-| `hpi mcp list` | `GET /v1/mcp/list` | `workspace` | |
-| `hpi mcp add` | `POST /v1/mcp/add` (events) | `workspace` | `{ name, server, login?, device? }` |
-| `hpi mcp login` | `POST /v1/mcp/login` (events) | `workspace` | `{ name, device? }` |
-| `hpi mcp logout` | `POST /v1/mcp/logout` | `workspace` | `{ name }` |
-| `hpi mcp remove` | `POST /v1/mcp/remove` | `workspace` | `{ name }` |
-| `hpi mcp reconnect` | `POST /v1/mcp/reconnect` | `workspace` | `{ name? }` |
+| `hpi models` | `GET /v1/models` | `harness`, `provider?` | |
+| `hpi auth list` | `GET /v1/auth/list` | `harness` | |
+| `hpi auth login` | `POST /v1/auth/login` (events) | `harness` | `{ provider, account? }` |
+| `hpi auth logout` | `POST /v1/auth/logout` | `harness` | `{ provider }` |
+| `hpi mcp list` | `GET /v1/mcp/list` | `harness` | |
+| `hpi mcp add` | `POST /v1/mcp/add` (events) | `harness` | `{ name, server, login?, device? }` |
+| `hpi mcp login` | `POST /v1/mcp/login` (events) | `harness` | `{ name, device? }` |
+| `hpi mcp logout` | `POST /v1/mcp/logout` | `harness` | `{ name }` |
+| `hpi mcp remove` | `POST /v1/mcp/remove` | `harness` | `{ name }` |
+| `hpi mcp reconnect` | `POST /v1/mcp/reconnect` | `harness` | `{ name? }` |
 | (a sign-in's prompts) | `POST /v1/auth/answer` | | `{ loginId, promptId, answer }` |
 | (cancel a sign-in) | `POST /v1/auth/cancel` | | `{ loginId }` |
 
-- `harness.start`'s `ref` is a path, a name or an id. A relative path needs `baseDir`, the absolute directory it is relative to; the SDK sends its current directory.
+- `harness.start`'s `ref` is a path, a name or an id. A path is one on the daemon's machine. A relative path needs `baseDir`, the absolute directory it is relative to; the SDK sends its current directory only to its own machine's daemon.
+- The models, provider sign-ins and MCP servers of a harness are kept in its directory (`.hpi/auth.json`, `.hpi/mcp.json`) and addressed as the harness is: `harness` names a registered harness, running or stopped. No route takes a directory, so a client on another machine needs no path of the daemon's machine.
 - `send` without `requestId` gets a fresh one: the message is accepted, but a retry cannot be told apart from a new message. Send the same `requestId` again after a lost answer, and the daemon returns the first submission.
 - `wait: true` holds the request open until the work settles. Closing the connection stops the wait, never the work.
 - Query values: `conversation` and `limit` are positive integers, `tree` and `follow` are `true` or `false`.
@@ -156,7 +158,7 @@ With `Accept: application/json` and `follow=false`, the answer is one page: `{ i
 | `result` | the command's result, last |
 | `error` | `{ code, message }`, last |
 
-Answer a prompt with `POST /v1/auth/answer`. Closing the stream, or `POST /v1/auth/cancel`, cancels the sign-in. An error found before the sign-in starts, such as an unknown provider or workspace, is an ordinary JSON error.
+Answer a prompt with `POST /v1/auth/answer`. Closing the stream, or `POST /v1/auth/cancel`, cancels the sign-in. An error found before the sign-in starts, such as an unknown provider or harness, is an ordinary JSON error.
 
 ### Browser sign-ins from another machine
 
@@ -180,6 +182,6 @@ curl -s -X POST "$H/v1/conversation/create?harness=worker" -d '{"model":"openai/
 curl -s -X POST "$H/v1/send?harness=worker&conversation=2" -d '{"message":"Status of the release?","wait":true}'
 curl -sN "$H/v1/watch?harness=worker&conversation=2&from=start"
 curl -s -H 'accept: application/json' "$H/v1/watch?harness=worker&from=start&follow=false"
-curl -s "$H/v1/mcp/list?workspace=/home/me/project"
-curl -sN -X POST "$H/v1/auth/login?workspace=/home/me/project" -d '{"provider":"openai"}'
+curl -s "$H/v1/mcp/list?harness=worker"
+curl -sN -X POST "$H/v1/auth/login?harness=worker" -d '{"provider":"openai"}'
 ```

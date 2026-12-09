@@ -1,8 +1,12 @@
 # @elpapi42/headless-pi-sdk
 
-TypeScript SDK for a shared Pi Durable daemon, over its [HTTP API](../../HTTP.md). The SDK includes the compiled private daemon, LMDB, and pinned native Pi packages. The CLI is a separate package and is not required.
+TypeScript SDK for a shared Pi Durable daemon, over its [HTTP API](https://github.com/elpapi42/headless-pi/blob/master/HTTP.md). The SDK includes the compiled private daemon, LMDB, and pinned native Pi packages. The CLI is a separate package and is not required.
 
-Requires Linux, Node.js 22.19 or later, systemd user services, and util-linux `/usr/bin/flock`. The package name is configured for this MVP and has not been published.
+```sh
+npm install @elpapi42/headless-pi-sdk
+```
+
+The daemon requires Linux, Node.js 22.19 or later, systemd user services, and util-linux `/usr/bin/flock`. On another system the SDK can still be a client of a daemon elsewhere (`connect({ url, token })`). The `hpi` command is [`@elpapi42/headless-pi-cli`](https://www.npmjs.com/package/@elpapi42/headless-pi-cli), always published with the same version.
 
 ```ts
 import { connect, startDaemon } from "@elpapi42/headless-pi-sdk";
@@ -86,7 +90,7 @@ await remote.daemon.stop();                            // { stopped: true }; ser
 
 The daemon acts on its own systemd service, answers before it does, and the client confirms the outcome. `restart` ends the client's open subscriptions with `daemon_restarted`. `stop` is confirmed when the daemon no longer answers; starting it again takes `startDaemon()` on its machine. A daemon that `startDaemon()` did not install fails these with `not_supported`. If a rotation's restart cannot be confirmed in `timeoutMs` (default 60 seconds), the error is `daemon_not_ready` and its `details.token` holds the new token, which is already the saved one.
 
-`daemonToken()` fails with `token_not_required` when the daemon requires none. `client.health()` reports `requireToken`, `allowOrigins` and `allowHosts`. The HTTP side is described in [Security](../../HTTP.md#security).
+`daemonToken()` fails with `token_not_required` when the daemon requires none. `client.health()` reports `requireToken`, `allowOrigins` and `allowHosts`. The HTTP side is described in [Security](https://github.com/elpapi42/headless-pi/blob/master/HTTP.md#security).
 
 `stopDaemon({ timeoutMs? })` disables persistent and runtime boot startup, stops the service, removes its managed unit, reloads systemd, and verifies removal. It succeeds when already uninstalled and reports partial failures so callers can retry. Data, credentials, project files, npm packages, and harness desired states remain intact. User lingering remains enabled for other services.
 

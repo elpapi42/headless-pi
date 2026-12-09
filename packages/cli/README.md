@@ -1,16 +1,21 @@
 # @elpapi42/headless-pi-cli
 
-`hpi` is a human-first CLI built on the public `@elpapi42/headless-pi-sdk` API. Commander supplies command parsing and help. Inquirer supplies interactive terminal prompts. Requires Linux, Node.js 22.19 or later, systemd user services, and util-linux `/usr/bin/flock`.
+`hpi` is a human-first CLI built on the public `@elpapi42/headless-pi-sdk` API. Commander supplies command parsing and help. Inquirer supplies interactive terminal prompts.
 
-The package has not been published. From this repository, build with `npm run build` and run `node packages/cli/dist/main.js`. A global installation of the packed CLI exposes `hpi`. Installation alone does not start a daemon.
+```sh
+npm install -g @elpapi42/headless-pi-cli
+```
+
+The install brings the SDK, which contains the daemon, and does not start it. The daemon requires Linux, Node.js 22.19 or later, systemd user services, and util-linux `/usr/bin/flock`. On another system `hpi` can still be a client of a daemon elsewhere (`--url` or `HPI_URL`). To update, install `@latest` and run `hpi daemon restart`. The service records the absolute paths of Node and of the daemon; if either moved, run `hpi daemon start` to write it again.
 
 ## Start here
 
 ```sh
 hpi --help
 hpi daemon start
-hpi auth login openai
+cd /absolute/path/to/project
 hpi harness start --name worker
+hpi auth login openai
 hpi conversation create --model openai/gpt-6-luna
 ```
 
@@ -85,7 +90,7 @@ The two creation forms are one command, and so are the two forms of `mcp add`, f
 - `--listen` with an address beyond this machine needs `--require-token`. `--insecure` allows it without (`--no-insecure` takes that back); otherwise the command fails with `insecure_listen` and changes nothing.
 - `--allow-origin <origin>` lets the pages of a web origin call the API, and `--allow-host <host>` accepts the name a proxy or tunnel forwards. Both repeat, and each use replaces the saved list. `--no-allow-origin` and `--no-allow-host` empty it.
 
-Requests from web pages of other origins are always refused. See [Security](../../HTTP.md#security).
+Requests from web pages of other origins are always refused. See [Security](https://github.com/elpapi42/headless-pi/blob/master/HTTP.md#security).
 
 `daemon restart`, `daemon stop`, `daemon status` and `daemon token` follow `--url` and `HPI_URL` like every other command. With an address, the daemon there restarts or stops itself through its own service, and the CLI waits for the outcome and names the address. A remote stop uninstalls the service as a local one does, so starting that daemon again takes access to its machine. `daemon start` never works with an address (`local_only`): run it on the daemon's machine. A daemon that was not installed with `daemon start` answers `not_supported`. The default is `~/.hpi`, and the unit saves the location. A different location conflicts with a running daemon.
 

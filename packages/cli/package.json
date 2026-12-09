@@ -1,9 +1,29 @@
 {
   "name": "@elpapi42/headless-pi-cli",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "type": "module",
   "description": "Human-first CLI for Headless Pi with optional JSON output",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/elpapi42/headless-pi.git",
+    "directory": "packages/cli"
+  },
+  "homepage": "https://github.com/elpapi42/headless-pi#readme",
+  "bugs": {
+    "url": "https://github.com/elpapi42/headless-pi/issues"
+  },
+  "keywords": [
+    "agent",
+    "harness",
+    "cli",
+    "pi",
+    "mcp",
+    "llm"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
   "engines": {
     "node": ">=22.19.0"
   },
@@ -19,7 +39,7 @@
     "prepack": "npm run build"
   },
   "dependencies": {
-    "@elpapi42/headless-pi-sdk": "0.1.0",
+    "@elpapi42/headless-pi-sdk": "1.0.0",
     "@inquirer/prompts": "7.10.1",
     "commander": "15.1.0"
   }

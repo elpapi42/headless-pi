@@ -1,0 +1,75 @@
+# A pushed tag v<version> becomes a GitHub release, and a release becomes the npm packages of that version.
+# Both happen in this one workflow: a release created by a workflow's own token starts no other workflow, and npm's
+# trusted publishing checks the name of the workflow that was triggered (this file: release.yml).
+# A release published by hand on GitHub runs it too. Every step can run again: what exists is left alone.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.event.release.tag_name || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # create the GitHub release
+      id-token: write # npm trusted publishing (OIDC): no npm token is stored
+    env:
+      TAG: ${{ github.event.release.tag_name || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      # Trusted publishing needs npm 11.5.1 or later.
+      - run: npm install -g npm@latest
+      - name: Check that the tag is the packages' version
+        run: |
+          version="${TAG#v}"
+          for package in sdk cli; do
+            found="$(node -p "require('./packages/$package/package.json').version")"
+            if [ "$found" != "$version" ]; then
+              echo "::error::Tag $TAG does not match packages/$package ($found). Set the version with: npm run release:version -- $version"
+              exit 1
+            fi
+          done
+          depends="$(node -p "require('./packages/cli/package.json').dependencies['@elpapi42/headless-pi-sdk']")"
+          if [ "$depends" != "$version" ]; then
+            echo "::error::The CLI depends on the SDK $depends, not $version"
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          # A version like 1.1.0-rc.0 is a prerelease: npm gets it under "next", never "latest".
+          case "$version" in *-*) echo "PRERELEASE=true" >> "$GITHUB_ENV" ;; *) echo "PRERELEASE=false" >> "$GITHUB_ENV" ;; esac
+      - run: npm ci
+      - run: npm run build
+      - name: Publish the GitHub release
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            echo "Release $TAG exists."
+          else
+            gh release create "$TAG" --title "$TAG" --generate-notes --verify-tag $([ "$PRERELEASE" = true ] && echo --prerelease)
+          fi
+      - name: Publish to npm
+        run: |
+          # The SDK first: the CLI depends on exactly this version of it.
+          for name in @elpapi42/headless-pi-sdk @elpapi42/headless-pi-cli; do
+            if npm view "$name@$VERSION" version > /dev/null 2>&1; then
+              echo "$name@$VERSION is already on npm."
+            else
+              npm publish -w "$name" --tag "$([ "$PRERELEASE" = true ] && echo next || echo latest)"
+            fi
+          done

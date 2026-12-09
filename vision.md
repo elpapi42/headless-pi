@@ -403,7 +403,7 @@ Every CLI command delegates to the SDK. The CLI parses arguments, handles termin
 
 Agreed SDK surface
 
-The SDK and CLI are independently distributed packages, configured locally as "@elpapi42/headless-pi-sdk" and "@elpapi42/headless-pi-cli". These packages have not been published. The CLI executable remains "hpi". "startDaemon(options?)" handles service bootstrap, with optional "stateDir". "stopDaemon({ timeoutMs? }?)" uninstalls the managed service and returns "{ stopped: true }". "restartDaemon({ timeoutMs? }?)" restarts an existing installation and returns "DaemonInfo" after recovery. These are standalone exports. "connect()" connects to the fixed per-user endpoint and returns a client. The client has no state-directory option.
+The SDK and CLI are independently distributed packages, published to npm as "@elpapi42/headless-pi-sdk" and "@elpapi42/headless-pi-cli", always with the same version; the CLI depends on exactly the SDK of its version. The CLI executable remains "hpi". "startDaemon(options?)" handles service bootstrap, with optional "stateDir". "stopDaemon({ timeoutMs? }?)" uninstalls the managed service and returns "{ stopped: true }". "restartDaemon({ timeoutMs? }?)" restarts an existing installation and returns "DaemonInfo" after recovery. These are standalone exports. "connect()" connects to the fixed per-user endpoint and returns a client. The client has no state-directory option.
 
 | SDK method | Arguments and behavior |
 | --- | --- |

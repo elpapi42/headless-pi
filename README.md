@@ -13,6 +13,24 @@ Each harness has a six-character ID, a working directory, native SQLite storage,
 
 `hpi daemon start` writes a persistent user unit and enables user lingering when needed. The host must permit lingering for boot before login. Installation, SDK imports, and `connect()` do not start a service.
 
+## Install
+
+```sh
+npm install -g @elpapi42/headless-pi-cli   # the hpi command; it brings the SDK and the daemon
+npm install @elpapi42/headless-pi-sdk      # in a program that uses the SDK
+```
+
+Both packages always have the same version. To update, install again and restart the daemon:
+
+```sh
+npm install -g @elpapi42/headless-pi-cli@latest
+hpi daemon restart
+```
+
+The service records the absolute paths of Node and of the daemon. If either moved (a Node version manager, another install prefix), run `hpi daemon start` to write the service again.
+
+The daemon runs only on Linux. On another system the CLI and the SDK can still be clients of a daemon elsewhere (`HPI_URL`).
+
 ## Develop
 
 ```sh
@@ -33,7 +51,7 @@ The workspace has two independently packed npm packages, and the Worker that pub
 | `packages/cli` | `@elpapi42/headless-pi-cli` | Human-first CLI with optional JSON output, built on the SDK |
 | `packages/oauth` | `@elpapi42/headless-pi-oauth` (private) | Cloudflare Worker serving the OAuth Client ID Metadata Documents that MCP sign-in uses, at `https://hpi.elpapi42.com/oauth/` |
 
-These package names are configured locally. No package has been published. Run `npm pack -w @elpapi42/headless-pi-sdk` and `npm pack -w @elpapi42/headless-pi-cli` to create release artifacts. Install the artifacts from a persistent directory before configuring a long-lived service. The unit records absolute Node and SDK paths.
+The SDK and the CLI are published to npm with one shared version; the CLI depends on exactly the SDK of its version. To release: `npm run release:version -- patch` (or `minor`, `major`, or a version) sets both and the lockfile; run `npm test` and `npm run test:packages`; commit and push; then push the tag `v<version>` (`git tag v1.0.1 && git push origin v1.0.1`). The tag starts `.github/workflows/release.yml`, which checks that the tag is the packages' version, publishes a GitHub release with generated notes, and publishes the SDK and then the CLI to npm through npm's trusted publishing (no token is stored; provenance is attached). A release published by hand on GitHub runs the same workflow. A version with a suffix, like `1.1.0-rc.0`, becomes a prerelease under npm's `next` tag. npm never accepts a version twice, and the workflow skips what is already published, so a failed run can be run again. The workflow does not run the tests. To try unpublished code, `npm pack` both workspaces and install the two tarballs from a persistent directory.
 
 ## Use
 
@@ -41,9 +59,9 @@ After installing the CLI:
 
 ```sh
 hpi daemon start
-hpi auth login openrouter
 cd /absolute/path/to/project
 hpi harness start --name worker
+hpi auth login openrouter
 hpi conversation create --model openrouter/openai/gpt-4.1-nano
 ```
 

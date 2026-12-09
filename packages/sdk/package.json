@@ -1,9 +1,30 @@
 {
   "name": "@elpapi42/headless-pi-sdk",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "type": "module",
   "description": "Local multi-client Pi Durable runtime and TypeScript SDK",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/elpapi42/headless-pi.git",
+    "directory": "packages/sdk"
+  },
+  "homepage": "https://github.com/elpapi42/headless-pi#readme",
+  "bugs": {
+    "url": "https://github.com/elpapi42/headless-pi/issues"
+  },
+  "keywords": [
+    "agent",
+    "harness",
+    "daemon",
+    "sdk",
+    "pi",
+    "mcp",
+    "llm"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
   "engines": {
     "node": ">=22.19.0"
   },

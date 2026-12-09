@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import { promisify } from "node:util";
 import { execFile } from "node:child_process";
 const exec = promisify(execFile);
+import { readFileSync } from "node:fs";
 const cli = new URL("../dist/main.js", import.meta.url).pathname;
+const released = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
 const env = {
   ...process.env,
   XDG_RUNTIME_DIR: "/tmp/no-hpi-cli-test-daemon",
@@ -33,7 +35,7 @@ test("help is readable, command-specific, and works without a daemon", async () 
   assert.match(result.stdout, /Examples:/);
   assert.match(result.stdout, /--json/);
   const version = await exec(process.execPath, [cli, "--version"], { env });
-  assert.equal(version.stdout, "0.1.0\n");
+  assert.equal(version.stdout, `${released}\n`);
 });
 
 test("literal --json after the argument delimiter does not select machine output", async () => {
@@ -70,7 +72,7 @@ test("help and version support JSON with either flag order and every command acc
     assert.equal(
       JSON.parse((await exec(process.execPath, [cli, ...args], { env })).stdout)
         .version,
-      "0.1.0",
+      released,
     );
   for (const command of [
     ["daemon", "start"],

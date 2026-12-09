@@ -17,6 +17,7 @@ import { fileURLToPath } from "node:url";
 const execute = promisify(execFile);
 const root = fileURLToPath(new URL("..", import.meta.url));
 const directory = await mkdtemp(join(tmpdir(), "hpi-packages-"));
+const released = JSON.parse(await readFile(join(root, "packages", "cli", "package.json"), "utf8")).version;
 let daemon;
 try {
   const artifacts = join(directory, "artifacts");
@@ -199,12 +200,12 @@ await client.close();
     { cwd: cliProject, timeout: 120000, maxBuffer: 1048576 },
   );
   const hpi = join(cliProject, "node_modules", ".bin", "hpi");
-  assert.equal((await execute(hpi, ["--version"], { env })).stdout, "0.1.0\n");
+  assert.equal((await execute(hpi, ["--version"], { env })).stdout, `${released}\n`);
   assert.match((await execute(hpi, ["--help"], { env })).stdout, /Usage: hpi/);
   assert.match((await execute(hpi, ["daemon", "stop", "--help"], {env})).stdout, /uninstall/);
   assert.match((await execute(hpi, ["daemon", "restart", "--help"], {env})).stdout, /Restart/);
   const version = await execute(hpi, ["--version", "--json"], { env });
-  assert.equal(JSON.parse(version.stdout).version, "0.1.0");
+  assert.equal(JSON.parse(version.stdout).version, released);
   assert.match(
     (await execute(hpi, ["harness", "list"], { env })).stdout,
     /DESIRED/,

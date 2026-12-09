@@ -112,6 +112,8 @@ hpi daemon token                                          # on the server: shows
 HPI_URL=http://server:24744 HPI_TOKEN=<token> hpi harness list
 ```
 
+From the other machine you can also restart the daemon, rotate its token, or stop it: `hpi daemon restart`, `hpi daemon token --rotate` and `hpi daemon stop` follow `HPI_URL` and `--url` like every other command, and the daemon acts on its own service. A stop uninstalls the service, so starting the daemon again takes access to its machine, as `hpi daemon start` always does.
+
 The daemon serves plain HTTP: over a network you do not trust, put it behind a tunnel, a private network such as Tailscale, or a proxy that adds TLS. `hpi daemon token --rotate` replaces the token. `--allow-origin` lets a browser app call the API, and `--allow-host` names the hostname a proxy forwards. See [Security](HTTP.md#security).
 
 See the [CLI reference](packages/cli/README.md), [SDK API and examples](packages/sdk/README.md), [HTTP API](HTTP.md), and [full specification](vision.md).

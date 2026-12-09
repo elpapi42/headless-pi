@@ -230,6 +230,28 @@ export interface AuthInteraction {
 export interface Client {
   /** The daemon's process, address, state directory, and harnesses that failed to recover. */
   health(): Promise<DaemonInfo>;
+  /**
+   * Controls the connected daemon, which may be on another machine. The daemon acts on its own systemd service, so
+   * these fail with `not_supported` for a daemon that `startDaemon()` did not install. Starting a daemon is not
+   * here: nothing answers before it runs.
+   */
+  daemon: {
+    /**
+     * Restarts the daemon and waits until the new instance has recovered its harnesses. This client stays connected
+     * to the new instance; its open subscriptions end with `daemon_restarted`.
+     */
+    restart(options?: { timeoutMs?: number }): Promise<DaemonInfo>;
+    /**
+     * Stops the daemon and uninstalls its service, keeping data and credentials, and waits until it no longer
+     * answers. This client is closed. Starting the daemon again takes access to its machine.
+     */
+    stop(options?: { timeoutMs?: number }): Promise<{ stopped: true }>;
+    /**
+     * The token the daemon requires. `rotate` makes the daemon save a new one and restart: the old token stops
+     * working, and this client continues with the new one.
+     */
+    token(options?: { rotate?: boolean; timeoutMs?: number }): Promise<{ token: string; rotated: boolean }>;
+  };
   harnesses: {
     start(
       ref: HarnessRef,

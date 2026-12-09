@@ -75,6 +75,17 @@ await daemonToken({ rotate: true });                // a new token; the daemon r
 const remote = await connect({ url: "http://server:24744", token });
 ```
 
+These standalone functions act on this machine's service. For a daemon you are connected to, which may be on another machine, use the client:
+
+```ts
+const remote = await connect({ url: "http://server:24744", token });
+const info = await remote.daemon.restart();            // waits for the new instance; the client stays connected to it
+const next = await remote.daemon.token({ rotate: true }); // new token; the daemon restarts, the client continues with it
+await remote.daemon.stop();                            // { stopped: true }; service uninstalled, client closed
+```
+
+The daemon acts on its own systemd service, answers before it does, and the client confirms the outcome. `restart` ends the client's open subscriptions with `daemon_restarted`. `stop` is confirmed when the daemon no longer answers; starting it again takes `startDaemon()` on its machine. A daemon that `startDaemon()` did not install fails these with `not_supported`. If a rotation's restart cannot be confirmed in `timeoutMs` (default 60 seconds), the error is `daemon_not_ready` and its `details.token` holds the new token, which is already the saved one.
+
 `daemonToken()` fails with `token_not_required` when the daemon requires none. `client.health()` reports `requireToken`, `allowOrigins` and `allowHosts`. The HTTP side is described in [Security](../../HTTP.md#security).
 
 `stopDaemon({ timeoutMs? })` disables persistent and runtime boot startup, stops the service, removes its managed unit, reloads systemd, and verifies removal. It succeeds when already uninstalled and reports partial failures so callers can retry. Data, credentials, project files, npm packages, and harness desired states remain intact. User lingering remains enabled for other services.

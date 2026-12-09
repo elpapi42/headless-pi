@@ -83,7 +83,9 @@ The two creation forms are one command, and so are the two forms of `mcp add`, f
 - `--listen` with an address beyond this machine needs `--require-token`. `--insecure` allows it without (`--no-insecure` takes that back); otherwise the command fails with `insecure_listen` and changes nothing.
 - `--allow-origin <origin>` lets the pages of a web origin call the API, and `--allow-host <host>` accepts the name a proxy or tunnel forwards. Both repeat, and each use replaces the saved list. `--no-allow-origin` and `--no-allow-host` empty it.
 
-Requests from web pages of other origins are always refused. See [Security](../../HTTP.md#security). The default is `~/.hpi`, and the unit saves the location. A different location conflicts with a running daemon.
+Requests from web pages of other origins are always refused. See [Security](../../HTTP.md#security).
+
+`daemon restart`, `daemon stop`, `daemon status` and `daemon token` follow `--url` and `HPI_URL` like every other command. With an address, the daemon there restarts or stops itself through its own service, and the CLI waits for the outcome and names the address. A remote stop uninstalls the service as a local one does, so starting that daemon again takes access to its machine. `daemon start` never works with an address (`local_only`): run it on the daemon's machine. A daemon that was not installed with `daemon start` answers `not_supported`. The default is `~/.hpi`, and the unit saves the location. A different location conflicts with a running daemon.
 
 `daemon stop` uninstalls the service: disable persistent and runtime startup, stop the daemon, delete its managed unit, reload systemd, and verify removal. Already uninstalled succeeds. JSON output is `{"stopped":true}`. State, conversations, credentials, project files, installed packages, and harness desired states are preserved. User lingering stays enabled for other services. Headless Pi will not start at reboot without its service. To reuse a custom state directory after reinstalling, pass `--state-dir` to `daemon start` again.
 

@@ -26,7 +26,7 @@ A web page can make a browser send requests to `127.0.0.1`. Two checks stop that
 `hpi daemon start --require-token` makes every request carry `Authorization: Bearer <token>`; `--no-require-token` turns it off. A missing or wrong token gets `401 unauthorized` with `WWW-Authenticate: Bearer`, on every route, `/v1/health` included.
 
 - The daemon creates the token the first time it is required and keeps it in `<state directory>/token` (mode 0600). There is one token.
-- `hpi daemon token` shows it. `hpi daemon token --rotate` saves a new one and restarts the daemon, so the old one stops working.
+- `hpi daemon token` shows it. `hpi daemon token --rotate` saves a new one and restarts the daemon, so the old one stops working. A client that holds the token can rotate it from another machine too: see [Daemon control](#daemon-control).
 - Clients on the daemon's machine need no setup: the daemon writes the token next to its address in `daemon.json`, which only its user can read. That token is sent only to the local daemon.
 - Clients elsewhere set `HPI_TOKEN`, or pass `--token` to the CLI or `token` to `connect()`.
 
@@ -55,6 +55,9 @@ Each route is a CLI command: `hpi harness stop` is `POST /v1/harness/stop`. Comm
 | CLI | Route | Query | Body |
 | --- | --- | --- | --- |
 | `hpi daemon status` | `GET /v1/health` | | |
+| `hpi daemon restart` | `POST /v1/daemon/restart` | | |
+| `hpi daemon stop` | `POST /v1/daemon/stop` | | |
+| `hpi daemon token [--rotate]` | `POST /v1/daemon/token` | | `{ rotate? }` |
 | `hpi harness list` | `GET /v1/harness/list` | | |
 | `hpi harness start [ref]` | `POST /v1/harness/start` | | `{ ref, name?, baseDir? }` |
 | `hpi harness stop` | `POST /v1/harness/stop` | `harness` | |
@@ -85,6 +88,21 @@ Each route is a CLI command: `hpi harness stop` is `POST /v1/harness/stop`. Comm
 - Query values: `conversation` and `limit` are positive integers, `tree` and `follow` are `true` or `false`.
 - Results are the SDK's result objects. See the [SDK reference](packages/sdk/README.md).
 
+## Daemon control
+
+A running daemon can restart and stop itself, so a client on another machine can ask for it. `hpi daemon restart`, `stop`, `status` and `token` follow `--url` and `HPI_URL` like every other command. Starting a daemon is not possible over the API, because nothing answers before it runs: `hpi daemon start` works only on the daemon's own machine, where it also changes the saved settings.
+
+| Route | Answer | Then |
+| --- | --- | --- |
+| `POST /v1/daemon/restart` | `{ "restarting": true }` | The daemon asks systemd to restart its service. |
+| `POST /v1/daemon/stop` | `{ "stopping": true }` | The daemon stops and uninstalls its service, as `hpi daemon stop` does on its machine. Data and credentials are kept. Starting it again takes access to its machine. |
+| `POST /v1/daemon/token` | `{ token, rotated }` | With `{ "rotate": true }`: the daemon saves a new token, answers with it, and restarts. The old token stops working. Without `rotate`, the answer is the current token. |
+
+- The daemon answers first and acts afterwards, because it cannot report on its own end. Confirm the result with `GET /v1/health`: after a restart, a new `instanceId` with `recovering: false`; after a stop, no answer. The SDK and the CLI do this waiting.
+- These routes work only for a daemon that runs as the systemd service `hpi daemon start` installs. Any other daemon answers `501 not_supported`.
+- While a restart or stop is under way, another one gets `409 daemon_restarting`. `daemon/token` on a daemon that requires no token gets `409 token_not_required`.
+- They add no power: a caller of the API can already run commands as the daemon's user. The checks in [Security](#security) apply to them as to every route.
+
 ## Answers and errors
 
 A success is `200` with the result as JSON. An error is `{ "error": { "code", "message", "details"? } }`. The code is what counts; the status follows it:
@@ -96,9 +114,10 @@ A success is `200` with the result as JSON. An error is `{ "error": { "code", "m
 | 403 | `forbidden_host`, `forbidden_origin` |
 | 404 | `route_not_found`, `harness_not_found`, `conversation_not_found`, other `*_not_found` |
 | 405 | `method_not_allowed` (with `Allow`) |
-| 409 | `conversation_busy`, `conversation_idle`, `harness_stopped`, `name_conflict`, `daemon_restarted`, `auth_in_progress` |
+| 409 | `conversation_busy`, `conversation_idle`, `harness_stopped`, `name_conflict`, `daemon_restarted`, `auth_in_progress`, `daemon_restarting`, `token_not_required` |
 | 413 | `request_too_large` (a body over 32 MB; a message is at most 1 MB) |
 | 429 | `*_limit` |
+| 501 | `not_supported` (daemon control on a daemon that is not the managed service) |
 | 500 | anything else |
 
 Every answer to an accepted caller carries `Hpi-Instance`, the daemon's instance id (a 401 or 403 does not). A request that sends `Hpi-Instance` with another id gets `daemon_restarted`, so a client learns that the daemon it knew is gone. The header is optional.

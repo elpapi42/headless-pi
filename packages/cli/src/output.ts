@@ -226,6 +226,8 @@ export function failure(detail: ErrorInfo): string {
     unauthorized:
       "Set HPI_TOKEN or pass --token. On the daemon's machine, hpi daemon token shows it.",
     insecure_listen: "Add --require-token, or --insecure to allow it.",
+    not_supported: "Run the command on the daemon's machine, for example over SSH.",
+    local_only: "Run it on that machine, for example over SSH. To start this machine's daemon, unset HPI_URL and drop --url.",
     connection_lost:
       "Reconnect to the daemon. Accepted work can still be running.",
     daemon_restarted:
@@ -252,5 +254,10 @@ export function failure(detail: ErrorInfo): string {
     "requestId" in detail.details
       ? `\nRequest ID: ${plain(detail.details.requestId)}. Retry the same message with --request-id and this ID.`
       : "";
-  return `Error [${plain(detail.code)}]: ${plain(detail.message)}${request}${hints[detail.code] ? `\n${hints[detail.code]}` : ""}`;
+  // A rotation that could not be confirmed has still replaced the token: show it, or it is lost.
+  const token =
+    detail.code === "daemon_not_ready" && detail.details && typeof detail.details === "object" && "token" in detail.details
+      ? `\nThe token was replaced. The new token:\n${plain(detail.details.token)}`
+      : "";
+  return `Error [${plain(detail.code)}]: ${plain(detail.message)}${request}${token}${hints[detail.code] ? `\n${hints[detail.code]}` : ""}`;
 }

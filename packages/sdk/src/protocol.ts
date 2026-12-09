@@ -29,6 +29,9 @@ const post = (path: string, query: readonly string[], body: readonly string[] = 
 });
 export const ROUTES = {
   health: get("/v1/health"),
+  "daemon.restart": post("/v1/daemon/restart", []),
+  "daemon.stop": post("/v1/daemon/stop", []),
+  "daemon.token": post("/v1/daemon/token", [], ["rotate"]),
   "harness.list": get("/v1/harness/list"),
   "harness.start": post("/v1/harness/start", [], ["ref", "name", "baseDir"]),
   "harness.stop": post("/v1/harness/stop", ["harness"]),
@@ -79,6 +82,7 @@ export function statusFor(code: string): number {
   if (code === "method_not_allowed") return 405;
   if (code === "request_too_large") return 413;
   if (code.endsWith("_limit")) return 429;
+  if (code === "not_supported") return 501;
   if (
     [
       "conversation_busy",
@@ -88,6 +92,8 @@ export function statusFor(code: string): number {
       "daemon_restarted",
       "auth_in_progress",
       "subscription_in_use",
+      "daemon_restarting",
+      "token_not_required",
     ].includes(code)
   )
     return 409;

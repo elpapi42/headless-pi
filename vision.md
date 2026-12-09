@@ -34,6 +34,7 @@ Clients reach the daemon over HTTP (since 2026-12-08; ZeroMQ IPC before). The AP
 - Requests from web pages are always refused: a daemon on loopback answers only to loopback Host names (plus "--allow-host" values), and a request with an Origin header is refused unless the origin is in "--allow-origin".
 - A bearer token is opt-in ("hpi daemon start --require-token"): one token, kept in the state directory, shown by "hpi daemon token" and replaced by "hpi daemon token --rotate". The daemon writes it next to its address for clients on its machine; clients elsewhere use HPI_TOKEN, "--token" or "connect({ token })".
 - An address beyond loopback requires the token, unless "--insecure" is given. The daemon serves plain HTTP; encryption is left to an SSH tunnel, a private network, or a proxy.
+- A client can restart the daemon, rotate its token, and stop it over the API ("POST /v1/daemon/restart", "/v1/daemon/token", "/v1/daemon/stop"): the daemon answers, then acts on its own systemd service, and the client confirms the outcome. "hpi daemon restart", "stop", "status" and "token" follow "--url" and HPI_URL. Starting a daemon, and changing its saved settings, happen only on its machine.
 
 Ordinary commands are one request and one JSON answer. A command with "wait: true" holds its request open until native completion or settlement, without blocking unrelated commands or clients; closing the connection stops the wait, not the work.
 

@@ -168,6 +168,66 @@ export async function restartDaemon(
 ): Promise<DaemonInfo> {
   return bootstrap<DaemonInfo>("restart", options);
 }
+/** The command that changes the service: a worker that holds bootstrap.lock for its whole life. */
+function workerCommand(directory: string, action: string, options: Record<string, unknown>): [string, string[]] {
+  // Serialize persistent service changes across independent SDK clients with a kernel lifetime lock.
+  return [
+    "/usr/bin/flock",
+    [
+      "--exclusive",
+      "--no-fork",
+      join(directory, "bootstrap.lock"),
+      process.execPath,
+      fileURLToPath(new URL("./bootstrap-main.js", import.meta.url)),
+      JSON.stringify({ action, options }),
+    ],
+  ];
+}
+/**
+ * Runs in the daemon. Throws `not_supported` unless this process is the main process of the hpi.service that Headless
+ * Pi manages: only then may it restart or stop that service, which is how a client controls a daemon over its API.
+ */
+export async function ownService(): Promise<void> {
+  try {
+    if (process.platform !== "linux") throw new Error();
+    const unit = await managedUnit();
+    const state = await serviceState(5000);
+    await checkServiceOwner(unit, state);
+    if (unit === undefined || state.MainPID !== String(process.pid)) throw new Error();
+  } catch {
+    throw new HpiError(
+      "not_supported",
+      "This daemon does not run as the systemd service that hpi daemon start installs, so it cannot restart or stop itself. Do it on the daemon's machine.",
+    );
+  }
+}
+/** Runs in the daemon, after `ownService()`: asks systemd to restart it, without waiting for its own end. */
+export async function restartOwnService(): Promise<void> {
+  await command("systemctl", ["--user", "restart", "--no-block", "hpi.service"], "restart hpi.service");
+}
+/**
+ * Runs in the daemon, after `ownService()`: starts the same removal that `stopDaemon()` runs, as a separate systemd
+ * unit. Stopping the service kills every process in it, so a child of the daemon could not finish the removal.
+ */
+export async function stopOwnService(): Promise<void> {
+  const [program, args] = workerCommand(await prepareRuntimeDirectory(), "stop", {});
+  await command(
+    "systemd-run",
+    [
+      "--user",
+      "--collect",
+      "--quiet",
+      `--unit=hpi-stop-${process.pid}-${Date.now()}`,
+      // The worker must find the same unit file, runtime directory and systemctl as this daemon.
+      ...["PATH", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME"].flatMap((key) =>
+        process.env[key] ? [`--setenv=${key}=${process.env[key]}`] : [],
+      ),
+      program,
+      ...args,
+    ],
+    "start the removal of hpi.service",
+  );
+}
 const START_OPTIONS = ["stateDir", "listen", "requireToken", "insecure", "allowOrigins", "allowHosts"];
 async function bootstrap<T>(
   action: "start" | "stop" | "restart" | "token",
@@ -188,20 +248,11 @@ async function bootstrap<T>(
       "unsupported_platform",
       "Daemon bootstrap currently requires Linux with systemd and util-linux flock",
     );
-  const directory = await prepareRuntimeDirectory();
-  // Serialize persistent service changes across independent SDK clients with a kernel lifetime lock.
-  const worker = fileURLToPath(new URL("./bootstrap-main.js", import.meta.url));
+  const [program, args] = workerCommand(await prepareRuntimeDirectory(), action, options);
   try {
     const { stdout } = await execute(
-      "/usr/bin/flock",
-      [
-        "--exclusive",
-        "--no-fork",
-        join(directory, "bootstrap.lock"),
-        process.execPath,
-        worker,
-        JSON.stringify({ action, options }),
-      ],
+      program,
+      args,
       { timeout: (options.timeoutMs ?? 60000) + 60000, maxBuffer: 1048576 },
     );
     return JSON.parse(stdout);

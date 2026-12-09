@@ -244,6 +244,8 @@ export async function run(
   const close = () => {
     void client?.close().catch(() => {});
   };
+  /** The address of a daemon that the command names, when it is not this machine's own. */
+  const named = (): string | undefined => program.opts<{ url?: string }>().url ?? (process.env.HPI_URL || undefined);
   program
     .description("Manage persistent local AI harnesses and conversations.")
     .option(
@@ -336,6 +338,12 @@ export async function run(
         allowOrigin?: string[] | false;
         allowHost?: string[] | false;
       }) => {
+        // Nothing answers at that address before the daemon runs, and its service is installed on its own machine.
+        if (named() !== undefined)
+          throw new HpiError(
+            "local_only",
+            `daemon start works only on the daemon's own machine, and ${program.opts().url === undefined ? "HPI_URL" : "--url"} names ${named()}`,
+          );
         const info = await startDaemon({
           ...(options.stateDir === undefined ? {} : { stateDir: options.stateDir }),
           ...(options.listen === undefined ? {} : { listen: options.listen }),
@@ -350,10 +358,11 @@ export async function run(
   );
   examples(
     daemon.command("token")
-      .description("Show the token this machine's daemon requires. Turn the token on with hpi daemon start --require-token.")
+      .description("Show the token the daemon requires. Turn the token on with hpi daemon start --require-token.")
       .option("--rotate", "Save a new token and restart the daemon, so the old token stops working")
       .action(async (options: { rotate?: boolean }) => {
-        const result = await daemonToken(options.rotate ? { rotate: true } : {});
+        const settings = options.rotate ? { rotate: true } : {};
+        const result = named() === undefined ? await daemonToken(settings) : await (await connected()).daemon.token(settings);
         await report(
           result,
           result.rotated ? `The daemon now requires a new token:\n${output.plain(result.token)}` : output.plain(result.token),
@@ -378,21 +387,28 @@ export async function run(
   );
   examples(
     daemon.command("stop")
-      .description("Stop the daemon and uninstall its systemd service. Preserve data and credentials.")
+      .description("Stop the daemon and uninstall its systemd service. Preserve data and credentials. With --url or HPI_URL, the daemon at that address stops itself; starting it again takes access to its machine.")
       .action(async () => {
-        const result = await stopDaemon();
-        await report(result, "Daemon stopped and systemd service uninstalled. Data and credentials preserved.");
+        const url = named();
+        const result = url === undefined ? await stopDaemon() : await (await connected()).daemon.stop();
+        await report(
+          result,
+          url === undefined
+            ? "Daemon stopped and systemd service uninstalled. Data and credentials preserved."
+            : `Daemon at ${output.plain(url)} stopped and its systemd service is being uninstalled. Data and credentials preserved.\nStart it again on its machine with: hpi daemon start`,
+        );
       }),
-    "  hpi daemon stop\n  hpi daemon stop --json",
+    "  hpi daemon stop\n  hpi daemon stop --json\n  hpi daemon stop --url http://10.0.0.5:24744 --token <token>",
   );
   examples(
     daemon.command("restart")
-      .description("Restart the installed daemon with its saved configuration and wait for harness recovery.")
+      .description("Restart the installed daemon with its saved configuration and wait for harness recovery. With --url or HPI_URL, the daemon at that address restarts itself.")
       .action(async () => {
-        const info = await restartDaemon();
-        await report(info, ready("Daemon restarted and ready", info));
+        const url = named();
+        const info = url === undefined ? await restartDaemon() : await (await connected()).daemon.restart();
+        await report(info, ready(url === undefined ? "Daemon restarted and ready" : `Daemon at ${output.plain(url)} restarted and ready`, info));
       }),
-    "  hpi daemon restart\n  hpi daemon restart --json",
+    "  hpi daemon restart\n  hpi daemon restart --json\n  hpi daemon restart --url http://10.0.0.5:24744 --token <token>",
   );
 
   const harness = group("harness", "Start, list, stop, or destroy harnesses");

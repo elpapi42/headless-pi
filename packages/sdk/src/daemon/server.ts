@@ -23,6 +23,7 @@ import {
 } from "../protocol.js";
 import type { Command, Route } from "../protocol.js";
 import { atomicWrite, discoveryFile, listenUrl, parseListen, prepareRuntimeDirectory } from "../paths.js";
+import { ownService, restartOwnService, stopOwnService } from "../bootstrap.js";
 import { checkListen, hostAllowed, normalizeSecurity, readToken, tokenMatches, writeToken } from "../security.js";
 import type { Security } from "../security.js";
 import type {
@@ -79,6 +80,8 @@ type Call = {
   begin(loginId: string): void;
   /** Sends an event on a started sign-in stream. */
   event(name: string, data: unknown): void;
+  /** Runs an action once the answer has been sent: for a command that ends the daemon that answers it. */
+  after(action: () => void): void;
 };
 const KEEPALIVE_MS = 15000;
 /** What a browser may send from an allowed origin. */
@@ -169,6 +172,8 @@ export class Server {
   private listenHost = "";
   private readonly http: HttpServer;
   private closed = false;
+  /** A restart or stop that this daemon accepted is under way. */
+  private controlling = false;
   private readonly watches = new Set<Watch>();
   private readonly prompts = new Map<string, Prompt>();
   private readonly logins = new Map<
@@ -356,12 +361,27 @@ export class Server {
           stream.send("login", { loginId });
         },
         event: (name, data) => stream?.send(name, data),
+        after: (action) => later.push(action),
       };
+      const later: (() => void)[] = [];
       const result = await this.handle(command, args, call);
       if (stream) {
         stream.send("result", result);
         stream.end();
-      } else json(res, 200, result);
+      } else {
+        if (later.length) {
+          let ran = false;
+          const run = () => {
+            if (ran) return;
+            ran = true;
+            for (const action of later) action();
+          };
+          // Also when the caller left before reading the answer: the command was accepted.
+          res.once("finish", run);
+          res.once("close", run);
+        }
+        json(res, 200, result);
+      }
     } catch (error) {
       const info = errorInfo(error);
       if (stream) {
@@ -370,6 +390,28 @@ export class Server {
       } else if (!res.headersSent) json(res, statusFor(info.code), { error: info });
       else res.end();
     }
+  }
+  /**
+   * Accepts a command that ends this daemon: `action` runs once the answer has been sent, because the daemon cannot
+   * answer afterwards. `prepare` runs before the answer and may still refuse.
+   */
+  private async control(call: Call, action: () => Promise<void>, prepare?: () => Promise<void>): Promise<void> {
+    if (this.controlling)
+      throw new HpiError("daemon_restarting", "The daemon is already restarting or stopping");
+    this.controlling = true;
+    try {
+      await ownService();
+      await prepare?.();
+    } catch (error) {
+      this.controlling = false;
+      throw error;
+    }
+    call.after(() => {
+      void action().catch((error: unknown) => {
+        this.controlling = false;
+        process.stderr.write(JSON.stringify({ error: errorInfo(error) }) + "\n");
+      });
+    });
   }
   private broadcast(harness: string): void {
     for (const watch of this.watches)
@@ -703,6 +745,24 @@ export class Server {
             .filter((value) => value.error)
             .map((value) => ({ id: value.id, error: value.error })),
         };
+      case "daemon.restart":
+        await this.control(call, restartOwnService);
+        return { restarting: true };
+      case "daemon.stop":
+        await this.control(call, stopOwnService);
+        return { stopping: true };
+      case "daemon.token": {
+        const rotate = optionalBoolean(a.rotate, "rotate");
+        if (this.token === undefined)
+          throw new HpiError("token_not_required", "The daemon requires no token. Turn it on with: hpi daemon start --require-token");
+        if (!rotate) return { token: this.token, rotated: false };
+        // The new token is saved now and required after the restart; the caller gets it in this answer.
+        let token = "";
+        await this.control(call, restartOwnService, async () => {
+          token = await writeToken(this.store.stateDir);
+        });
+        return { token, rotated: true };
+      }
       case "harness.list":
         return this.reconciler.list();
       case "harness.start": {

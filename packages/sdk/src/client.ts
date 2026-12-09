@@ -194,6 +194,8 @@ export class Connection implements Client {
   private closed = false;
   private heartbeat?: NodeJS.Timeout;
   private pinging = false;
+  /** A restart or stop that this client asked for is under way: losing the daemon is expected, not a failure. */
+  private expecting = false;
   private readonly inFlight = new Set<InFlight>();
   private readonly streams = new Set<Subscription>();
   private readonly prompts = new Set<AbortController>();
@@ -229,20 +231,21 @@ export class Connection implements Client {
     this.instance = info.instanceId;
     // An idle client still learns that the daemon stopped or restarted, and closes, as a lost connection does.
     this.heartbeat = setInterval(() => {
-      if (this.pinging || this.closed) return;
+      if (this.pinging || this.closed || this.expecting) return;
       this.pinging = true;
       void this.rpc<DaemonInfo>("health", {}, 4000)
         .then((now) => {
-          if (now.instanceId !== this.instance)
+          if (now.instanceId !== this.instance && !this.expecting)
             throw new HpiError("daemon_restarted", "Daemon changed; reconnect and subscribe again");
         })
-        .catch((error) =>
+        .catch((error) => {
+          if (this.expecting) return;
           this.fail(
             error instanceof HpiError && error.code === "daemon_restarted"
               ? error
               : new HpiError("connection_lost", "Daemon connection lost; reconnect and subscribe again"),
-          ),
-        )
+          );
+        })
         .finally(() => {
           this.pinging = false;
         });
@@ -364,7 +367,7 @@ export class Connection implements Client {
     const error = value?.error
       ? errorFrom(value.error)
       : new HpiError("protocol_mismatch", `The daemon answered with HTTP ${response.statusCode}`);
-    if (error.code === "daemon_restarted") this.fail(error);
+    if (error.code === "daemon_restarted" && !this.expecting) this.fail(error);
     return error;
   }
   async rpc<T>(command: Command, args: Record<string, unknown>, timeout = this.timeoutMs): Promise<T> {
@@ -404,6 +407,87 @@ export class Connection implements Client {
     this.fail(new HpiError("client_closed", "The SDK client is closed"));
   }
   readonly health: Client["health"] = () => this.rpc("health", {});
+  /**
+   * Sends a command that ends the daemon, then runs `settle` while losing the daemon is expected. The answer may be
+   * lost when the daemon ends quickly; what `settle` observes decides.
+   */
+  private async ending<T>(command: Command, args: Record<string, unknown>, settle: (answer: unknown) => Promise<T>): Promise<T> {
+    this.expecting = true;
+    try {
+      const answer = await this.rpc(command, args).catch((error: unknown) => {
+        if (error instanceof HpiError && error.code === "delivery_uncertain" && command !== "daemon.token") return undefined;
+        throw error;
+      });
+      const gone =
+        command === "daemon.stop"
+          ? new HpiError("connection_lost", "The daemon stopped")
+          : new HpiError("daemon_restarted", "Daemon restarted; subscribe again");
+      for (const stream of [...this.streams]) stream.end(gone);
+      return await settle(answer);
+    } finally {
+      this.expecting = false;
+    }
+  }
+  /** Waits for a daemon instance other than `before` that has recovered its harnesses, and continues with it. */
+  private async replaced(before: string | undefined, deadline: number): Promise<DaemonInfo> {
+    while (true) {
+      if (this.closed) throw new HpiError("client_closed", "The SDK client is closed");
+      const info = await this.rpc<DaemonInfo>("health", {}, 2000).catch(() => undefined);
+      if (info && info.instanceId !== before && !info.recovering) {
+        this.instance = info.instanceId;
+        return info;
+      }
+      if (Date.now() >= deadline)
+        throw new HpiError("daemon_not_ready", "The daemon was asked to restart, but no new instance became ready in time");
+      await new Promise((done) => setTimeout(done, 150));
+    }
+  }
+  readonly daemon: Client["daemon"] = {
+    restart: (options = {}) => {
+      const deadline = Date.now() + (options.timeoutMs ?? 60000);
+      const before = this.instance;
+      return this.ending("daemon.restart", {}, async () => {
+        const info = await this.replaced(before, deadline);
+        if (info.errors.length)
+          throw new HpiError("recovery_failed", "The daemon restarted, but some harnesses failed recovery", { errors: info.errors });
+        return info;
+      });
+    },
+    stop: async (options = {}) => {
+      const deadline = Date.now() + (options.timeoutMs ?? 60000);
+      const result = await this.ending("daemon.stop", {}, async () => {
+        // Stopped means it no longer answers: its service's removal completes on its machine.
+        for (let misses = 0; misses < 3; ) {
+          if (this.closed) throw new HpiError("client_closed", "The SDK client is closed");
+          misses = (await this.rpc("health", {}, 2000).then(() => true, () => false)) ? 0 : misses + 1;
+          if (misses < 3 && Date.now() >= deadline)
+            throw new HpiError("daemon_still_running", "The daemon was asked to stop, but it still answers");
+          await new Promise((done) => setTimeout(done, 150));
+        }
+        return { stopped: true as const };
+      });
+      await this.close();
+      return result;
+    },
+    token: (options = {}) => {
+      if (!options.rotate) return this.rpc("daemon.token", {});
+      const deadline = Date.now() + (options.timeoutMs ?? 60000);
+      const before = this.instance;
+      return this.ending("daemon.token", { rotate: true }, async (answer) => {
+        const result = answer as { token: string; rotated: boolean };
+        this.token = result.token;
+        try {
+          await this.replaced(before, deadline);
+        } catch (error) {
+          // The new token is already saved on the daemon's machine: never lose it with the error.
+          if (error instanceof HpiError && error.code === "daemon_not_ready")
+            throw new HpiError(error.code, error.message, { token: result.token });
+          throw error;
+        }
+        return result;
+      });
+    },
+  };
   readonly harnesses: Client["harnesses"] = {
     start: (ref, options = {}) => this.rpc("harness.start", { ref, ...options, baseDir: process.cwd() }),
     list: () => this.rpc("harness.list", {}),
@@ -440,6 +524,7 @@ export class Connection implements Client {
       connect,
       async () => {
         if (this.closed) return false;
+        if (this.expecting) throw new HpiError("daemon_restarted", "Daemon restarted; subscribe again");
         const info = await this.rpc<DaemonInfo>("health", {}, 4000).catch((error: unknown) => {
           // The daemon is gone: the whole client fails, as when its connection is lost.
           const lost = new HpiError("connection_lost", "Daemon connection lost; reconnect and subscribe again");

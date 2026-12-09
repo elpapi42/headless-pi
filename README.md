@@ -4,6 +4,18 @@ Headless Pi hosts persistent Pi Durable harnesses in one daemon, which serves an
 
 Each harness has a six-character ID, a working directory, native SQLite storage, and multiple conversations. LMDB stores desired harness configuration, activity indexes, and supplemental activity payloads. The daemon restores running harnesses after a restart and leaves stopped harnesses stopped.
 
+## Try it
+
+To try Headless Pi without writing a client, install the terminal chat and run it in a project folder:
+
+```sh
+npm install -g @elpapi42/headless-pi-tui
+cd /path/to/project
+hpi-tui
+```
+
+It starts the daemon and a harness for the folder when they are missing, and opens a chat that looks like the Pi coding agent's. See [`packages/tui`](packages/tui/README.md).
+
 ## Requirements
 
 - Linux with a systemd user manager and `loginctl`.
@@ -18,9 +30,10 @@ Each harness has a six-character ID, a working directory, native SQLite storage,
 ```sh
 npm install -g @elpapi42/headless-pi-cli   # the hpi command; it brings the SDK and the daemon
 npm install @elpapi42/headless-pi-sdk      # in a program that uses the SDK
+npm install -g @elpapi42/headless-pi-tui   # the hpi-tui command, a terminal chat; it brings the SDK too
 ```
 
-Both packages always have the same version. To update, install again and restart the daemon:
+The packages always have the same version. To update, install again and restart the daemon:
 
 ```sh
 npm install -g @elpapi42/headless-pi-cli@latest
@@ -41,17 +54,18 @@ npm test
 npm run test:packages
 ```
 
-`npm test` includes real native storage, HTTP, and terminal tests. Its daemons listen on free ports (`HPI_LISTEN=127.0.0.1:0`). The terminal test uses Python 3's standard library to create a PTY. The systemd test creates and removes a uniquely named transient user service. It does not replace `hpi.service`. The package test needs network access to install dependencies into temporary, independent projects.
+`npm test` includes real native storage, HTTP, and terminal tests. Its daemons listen on free ports (`HPI_LISTEN=127.0.0.1:0`). The terminal test uses Python 3's standard library to create a PTY. The systemd test creates and removes a uniquely named transient user service. It does not replace `hpi.service`. The TUI's test drives the chat through a terminal that shows nothing, against a daemon whose model is scripted. The package tests need network access to install dependencies into temporary, independent projects.
 
-The workspace has two independently packed npm packages, and the Worker that publishes Headless Pi's OAuth client documents:
+The workspace has three independently packed npm packages, and the Worker that publishes Headless Pi's OAuth client documents:
 
 | Directory | Package | Purpose |
 | --- | --- | --- |
 | `packages/sdk` | `@elpapi42/headless-pi-sdk` | Public SDK and private daemon entry |
 | `packages/cli` | `@elpapi42/headless-pi-cli` | Human-first CLI with optional JSON output, built on the SDK |
+| `packages/tui` | `@elpapi42/headless-pi-tui` | Terminal chat (`hpi-tui`) drawn with the Pi coding agent's components, built on the SDK |
 | `packages/oauth` | `@elpapi42/headless-pi-oauth` (private) | Cloudflare Worker serving the OAuth Client ID Metadata Documents that MCP sign-in uses, at `https://hpi.elpapi42.com/oauth/` |
 
-The SDK and the CLI are published to npm with one shared version; the CLI depends on exactly the SDK of its version. To release: `npm run release:version -- patch` (or `minor`, `major`, or a version) sets both and the lockfile; run `npm test` and `npm run test:packages`; commit and push; then push the tag `v<version>` (`git tag v1.0.1 && git push origin v1.0.1`). The tag starts `.github/workflows/release.yml`, which checks that the tag is the packages' version, publishes a GitHub release with generated notes, and publishes the SDK and then the CLI to npm through npm's trusted publishing (no token is stored; provenance is attached). A release published by hand on GitHub runs the same workflow. A version with a suffix, like `1.1.0-rc.0`, becomes a prerelease under npm's `next` tag. npm never accepts a version twice, and the workflow skips what is already published, so a failed run can be run again. The workflow does not run the tests. To try unpublished code, `npm pack` both workspaces and install the two tarballs from a persistent directory.
+The SDK, the CLI and the TUI are published to npm with one shared version; the CLI and the TUI depend on exactly the SDK of their version. To release: `npm run release:version -- patch` (or `minor`, `major`, or a version) sets all three and the lockfile; run `npm test` and `npm run test:packages`; commit and push; then push the tag `v<version>` (`git tag v1.0.1 && git push origin v1.0.1`). The tag starts `.github/workflows/release.yml`, which checks that the tag is the packages' version, publishes a GitHub release with generated notes, and publishes the SDK, then the CLI and the TUI to npm through npm's trusted publishing (no token is stored; provenance is attached). A release published by hand on GitHub runs the same workflow. A version with a suffix, like `1.1.0-rc.0`, becomes a prerelease under npm's `next` tag. npm never accepts a version twice, and the workflow skips what is already published, so a failed run can be run again. The workflow does not run the tests. To try unpublished code, `npm pack` the workspaces and install the tarballs from a persistent directory.
 
 ## Use
 

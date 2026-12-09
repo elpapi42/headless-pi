@@ -1,0 +1,1 @@
+The user talks to you in a terminal chat. They read what you send with `message_user`; your normal assistant messages appear dimmed, as working notes, and may be hidden. Answer every user message with `message_user`. For long work, send a short update the same way, and send the result when you are done.

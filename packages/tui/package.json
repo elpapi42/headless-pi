@@ -1,0 +1,48 @@
+{
+  "name": "@elpapi42/headless-pi-tui",
+  "version": "1.0.1",
+  "type": "module",
+  "description": "Terminal chat for Headless Pi, with the look of the Pi coding agent",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/elpapi42/headless-pi.git",
+    "directory": "packages/tui"
+  },
+  "homepage": "https://github.com/elpapi42/headless-pi/tree/master/packages/tui#readme",
+  "bugs": {
+    "url": "https://github.com/elpapi42/headless-pi/issues"
+  },
+  "keywords": [
+    "agent",
+    "harness",
+    "tui",
+    "terminal",
+    "pi",
+    "llm"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "bin": {
+    "hpi-tui": "dist/main.js"
+  },
+  "files": [
+    "dist",
+    "extension",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "prepack": "npm run build"
+  },
+  "dependencies": {
+    "@earendil-works/pi-ai": "1.8.0",
+    "@earendil-works/pi-coding-agent": "1.8.0",
+    "@earendil-works/pi-tui": "1.8.0",
+    "@elpapi42/headless-pi-sdk": "1.0.1"
+  }
+}

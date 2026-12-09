@@ -36,18 +36,20 @@ jobs:
       - name: Check that the tag is the packages' version
         run: |
           version="${TAG#v}"
-          for package in sdk cli; do
+          for package in sdk cli tui; do
             found="$(node -p "require('./packages/$package/package.json').version")"
             if [ "$found" != "$version" ]; then
               echo "::error::Tag $TAG does not match packages/$package ($found). Set the version with: npm run release:version -- $version"
               exit 1
             fi
           done
-          depends="$(node -p "require('./packages/cli/package.json').dependencies['@elpapi42/headless-pi-sdk']")"
-          if [ "$depends" != "$version" ]; then
-            echo "::error::The CLI depends on the SDK $depends, not $version"
-            exit 1
-          fi
+          for package in cli tui; do
+            depends="$(node -p "require('./packages/$package/package.json').dependencies['@elpapi42/headless-pi-sdk']")"
+            if [ "$depends" != "$version" ]; then
+              echo "::error::packages/$package depends on the SDK $depends, not $version"
+              exit 1
+            fi
+          done
           echo "VERSION=$version" >> "$GITHUB_ENV"
           # A version like 1.1.0-rc.0 is a prerelease: npm gets it under "next", never "latest".
           case "$version" in *-*) echo "PRERELEASE=true" >> "$GITHUB_ENV" ;; *) echo "PRERELEASE=false" >> "$GITHUB_ENV" ;; esac
@@ -65,15 +67,15 @@ jobs:
           fi
       - name: Publish to npm
         run: |
-          # The SDK first: the CLI depends on exactly this version of it.
-          for name in @elpapi42/headless-pi-sdk @elpapi42/headless-pi-cli; do
+          # The SDK first: the CLI and the TUI depend on exactly this version of it.
+          for name in @elpapi42/headless-pi-sdk @elpapi42/headless-pi-cli @elpapi42/headless-pi-tui; do
             if npm view "$name@$VERSION" version > /dev/null 2>&1; then
               echo "$name@$VERSION is already on npm."
             else
               npm publish -w "$name" --tag "$([ "$PRERELEASE" = true ] && echo next || echo latest)"
             fi
-            # The registry shows a new version a few minutes after accepting it. Wait, so the CLI is never
-            # installable before the SDK version it needs.
+            # The registry shows a new version a few minutes after accepting it. Wait, so the CLI and the TUI are
+            # never installable before the SDK version they need.
             for attempt in $(seq 1 60); do
               npm view "$name@$VERSION" version > /dev/null 2>&1 && break
               [ "$attempt" = 60 ] && { echo "::error::$name@$VERSION did not appear on npm within 10 minutes"; exit 1; }

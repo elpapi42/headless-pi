@@ -1,0 +1,7 @@
+{
+  "name": "hpi-tui-extension",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "pi": { "extensions": ["./index.mjs"] }
+}

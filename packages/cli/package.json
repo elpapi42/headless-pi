@@ -28,7 +28,7 @@
     "node": ">=22.19.0"
   },
   "bin": {
-    "hpi": "./dist/main.js"
+    "hpi": "dist/main.js"
   },
   "files": [
     "dist",

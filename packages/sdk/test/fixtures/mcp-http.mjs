@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 
 export async function mcpServer({ instructions, description, oauth = false, registration = true, tokenError = false, clientCredentials = false,
   clientId = "fixture-client", clientSecret = "SECRET_CLIENT", tokenLifetime = 3600, tokenRedirect, tokenData, tokenDelay = 0, sessions = false,
-  cimd, iss = true } = {}) {
+  cimd, iss = true, extraTools = [] } = {}) {
   // With `cimd`, a function that fetches a client ID URL, the server accepts Client ID Metadata Documents: it resolves
   // the client ID, checks that the document names itself and lists the redirect URI (on any port), and records it.
   const documents = [];
@@ -128,6 +128,7 @@ export async function mcpServer({ instructions, description, oauth = false, regi
         { name: "fail", inputSchema: { type: "object" } },
         { name: "wait", inputSchema: { type: "object" } },
         { name: "text", description: "Return text of a size", inputSchema: { type: "object", properties: { bytes: { type: "number" } }, required: ["bytes"] } },
+        ...extraTools,
       ] });
       if (message.method === "tools/call") {
         calls.push(message.params);

@@ -78,6 +78,7 @@ Each route is a CLI command: `hpi harness stop` is `POST /v1/harness/stop`. Comm
 | `hpi mcp add` | `POST /v1/mcp/add` (events) | `harness` | `{ name, server, login?, device? }` |
 | `hpi mcp login` | `POST /v1/mcp/login` (events) | `harness` | `{ name, device? }` |
 | `hpi mcp logout` | `POST /v1/mcp/logout` | `harness` | `{ name }` |
+| `hpi mcp describe` | `POST /v1/mcp/describe` | `harness` | `{ name, description }` |
 | `hpi mcp remove` | `POST /v1/mcp/remove` | `harness` | `{ name }` |
 | `hpi mcp reconnect` | `POST /v1/mcp/reconnect` | `harness` | `{ name? }` |
 | (a sign-in's prompts) | `POST /v1/auth/answer` | | `{ loginId, promptId, answer }` |

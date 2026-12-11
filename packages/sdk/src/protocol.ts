@@ -53,6 +53,7 @@ export const ROUTES = {
   "mcp.add": post("/v1/mcp/add", ["harness"], ["name", "server", "login", "device"], true),
   "mcp.login": post("/v1/mcp/login", ["harness"], ["name", "device"], true),
   "mcp.logout": post("/v1/mcp/logout", ["harness"], ["name"]),
+  "mcp.describe": post("/v1/mcp/describe", ["harness"], ["name", "description"]),
   "mcp.remove": post("/v1/mcp/remove", ["harness"], ["name"]),
   "mcp.reconnect": post("/v1/mcp/reconnect", ["harness"], ["name"]),
 } as const satisfies Record<string, Route>;

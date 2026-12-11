@@ -163,6 +163,7 @@ type McpAddOptions = {
   timeout?: number;
   device?: boolean;
   login: boolean;
+  description?: string;
 };
 
 /** The `.hpi/mcp.json` entry for `hpi mcp add`: a URL makes an HTTP server, anything after `--` a stdio command. */
@@ -854,8 +855,9 @@ export async function run(
       .option("--timeout <seconds>", "Connection and request timeout (default 60)", positive)
       .option("--device", "Sign in with a device code instead of a browser redirect")
       .option("--no-login", "Save the server without signing in or asking for a key")
+      .option("--description <text>", "One line that tells the model what the server is for")
       .action(async (name: string, target: string[], options: McpAddOptions) => {
-        const entry = mcpEntry(target, options);
+        const entry = { ...mcpEntry(target, options), ...(options.description?.trim() ? { description: options.description.trim() } : {}) };
         const client = await connected();
         const harness = await resolveHarness(client, options.harness, "mcp add <name> <target>");
         const server = await interactive(json(), signal, (interaction) =>
@@ -929,6 +931,18 @@ export async function run(
         await report(server, output.mcpServer(server, "Signed out of"));
       }),
     "  hpi mcp logout tracker",
+  );
+  examples(
+    harnessTarget(mcp.command("describe"))
+      .description("Set the one line that tells the model what a server is for, or remove it with an empty text")
+      .argument("<name>", "Server name")
+      .argument("<description>", "One line, for example 'Our issue tracker: issues, projects and cycles'")
+      .action(async (name: string, description: string, options: { harness?: string }) => {
+        const api = await connected();
+        const server = await api.mcp.describe(await resolveHarness(api, options.harness, "mcp describe <name> <description>"), name, description);
+        await report(server, output.mcpServer(server, "Described"));
+      }),
+    "  hpi mcp describe tracker 'Our issue tracker: issues, projects and cycles'\n  hpi mcp describe tracker ''",
   );
   examples(
     harnessTarget(mcp.command("remove"))

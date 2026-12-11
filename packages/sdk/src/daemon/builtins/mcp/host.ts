@@ -1,9 +1,18 @@
 import type { Context } from "@earendil-works/chord/context";
-import { type Extension, section, type ToolExecutionApi, type ToolExecutionResult, type ToolRegistration } from "@earendil-works/pi-durable";
+import {
+  type Extension,
+  section,
+  type ToolExecutionApi,
+  type ToolExecutionResult,
+  type ToolNamespace,
+  type ToolRegistration,
+} from "@earendil-works/pi-durable";
 import {
   createMcpToolName,
+  isMcpInputSchemaDeclarable,
   type McpFetch,
   mcpNamespace,
+  mcpServerSummary,
   normalizeMcpInputSchema,
   type Tool,
   toLlmContent,
@@ -90,9 +99,9 @@ const failed = (error: string): ToolExecutionResult =>
 
 const NOT_CONNECTED: Partial<Record<ServerStatus, string>> = {
   connecting: "connecting",
-  "needs-login": "not connected, needs sign-in",
-  "needs-key": "not connected, needs credentials",
-  failed: "not connected, failed",
+  "needs-login": "needs sign-in",
+  "needs-key": "needs credentials",
+  failed: "failed",
 };
 
 /**
@@ -203,22 +212,42 @@ export class McpHost {
     for (const state of [...this.states.values()].sort((a, b) => a.name.localeCompare(b.name))) {
       const connection = state.connection;
       if (state.status !== "connected" || !connection) continue;
+      const namespace = this.namespace(state);
       for (const source of state.tools) {
         const name = createMcpToolName(state.name, source.name, (candidate) => names.has(candidate));
         names.add(name);
-        tools.push(this.tool(state.name, name, source, connection));
+        tools.push(this.tool(state.name, name, source, connection, namespace));
       }
     }
     const text = this.section();
     return { name: "mcp", tools, sections: text === undefined ? [] : [section("mcp", () => text)] };
   }
 
-  private tool(server: string, name: string, source: Tool, connection: Connection): ToolRegistration {
+  /**
+   * A connected server as a code-mode namespace, as the coding agent declares it: `mcp__<server>`, described by the
+   * entry's `description`, else the server's own (from `initialize`), else the first line of its instructions, else its
+   * title; `api()` shows its instructions with its tools.
+   */
+  private namespace(state: State): ToolNamespace {
+    const summary = mcpServerSummary(state.config?.description ?? state.description, state.instructions) || state.title || "";
+    return {
+      name: mcpNamespace(state.name),
+      description: oneLine(summary, DESCRIPTION_MAX) ?? "",
+      ...(state.instructions ? { instructions: state.instructions } : {}),
+    };
+  }
+
+  private tool(server: string, name: string, source: Tool, connection: Connection, namespace: ToolNamespace): ToolRegistration {
+    const parameters = normalizeMcpInputSchema(source.inputSchema);
+    // A provider refuses a whole request over one property name it does not accept (`$vectorSearch`); such a tool is
+    // never offered to the model, only to scripts.
+    const callers = isMcpInputSchemaDeclarable(parameters) ? this.callers : (["tools"] as const);
     return {
       name,
+      namespace,
       description: source.description ?? source.title ?? source.name,
-      parameters: normalizeMcpInputSchema(source.inputSchema) as ToolRegistration["parameters"],
-      callers: this.callers,
+      parameters: parameters as ToolRegistration["parameters"],
+      callers,
       replay: "unsafe",
       // A declared result may also be the error object; without a declaration any value goes.
       structuredOutputSchema: source.outputSchema ? { anyOf: [source.outputSchema, MCP_ERROR_OUTPUT] } : {},
@@ -245,28 +274,21 @@ export class McpHost {
     } as ToolRegistration;
   }
 
-  /** The `mcp` prompt section: how to find a server's tools, each enabled server, then the connected servers' instructions. */
+  /**
+   * The `mcp` prompt section: the enabled servers that are not connected, which the `codemode` section does not list,
+   * as the coding agent's `mcp_servers` section does. Connected servers are code-mode namespaces. `undefined` when every
+   * enabled server is connected.
+   */
   section(): string | undefined {
-    const servers = [...this.states.values()].filter((state) => state.status !== "disabled").sort((a, b) => a.name.localeCompare(b.name));
+    const servers = [...this.states.values()]
+      .filter((state) => state.status !== "disabled" && state.status !== "connected")
+      .sort((a, b) => a.name.localeCompare(b.name));
     if (servers.length === 0) return undefined;
     const lines = servers.map((state) => {
-      const prefix = `${mcpNamespace(state.name)}__`;
-      if (state.status === "connected") {
-        const count = `${state.tools.length} ${state.tools.length === 1 ? "tool" : "tools"}`;
-        const about = [state.title, state.description].filter(Boolean).map((part, i, all) =>
-          i < all.length - 1 && !/[.!?:]$/.test(part!) ? `${part}.` : part).join(" ");
-        return `- \`${state.name}\` (\`${prefix}\`, ${count})${about ? `: ${about}` : ""}`;
-      }
-      return `- \`${state.name}\` (\`${prefix}\`): ${NOT_CONNECTED[state.status]}`;
+      const about = state.config?.description ? `: ${oneLine(state.config.description, DESCRIPTION_MAX)}` : "";
+      return `- \`${mcpNamespace(state.name)}\` (${NOT_CONNECTED[state.status]})${about}`;
     });
-    const guidance = this.callers.includes("tools")
-      ? "MCP tools are named `mcp__<server>__<tool>`. In a script, `searchTools(\"<server> <what you need>\")` finds a server's tools, filtering `ALL_TOOLS` by `name` on its prefix lists them all (each entry is `{ name, description }`), and `describeTool(\"<name>\")` returns a tool's declaration."
-      : "MCP tools are named `mcp__<server>__<tool>`.";
-    const instructions = servers
-      .filter((state) => state.status === "connected" && state.instructions)
-      .map((state) => `\n\n### Instructions from \`${state.name}\`\n\n${state.instructions}`)
-      .join("");
-    return `## MCP servers\n\n${guidance}\n\n${lines.join("\n")}${instructions}`;
+    return `## MCP servers not connected\n\nTheir tools are not available until they connect.\n\n${lines.join("\n")}`;
   }
 
   list(): ServerInfo[] {

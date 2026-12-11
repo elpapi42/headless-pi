@@ -32,28 +32,42 @@ async function open(t, cwd, responses = []) {
 
 const section = async (agent, key) => {
   const found = agent.sections.find((s) => s.key === key);
-  return found && { tag: found.tag, text: await found.render({}, context) };
+  return found && { tag: found.tag, text: await found.render({ agent }, context) };
 };
 
-test("codemode brings upstream's tool and model calls, and guidance in place of the tool listing", async (t) => {
-  const { agent } = await open(t, await workspace(t));
+const scriptsOnly = { "coding-tools": { callers: ["tools"] }, skills: { callers: ["tools"] } };
+
+test("codemode is upstream's: its tool, its section of tools and namespaces, api(), and guidance after it", async (t) => {
+  const { agent } = await open(t, await workspace(t, scriptsOnly));
   const tool = agent.tools.find((s) => s.name === "codemode");
   assert.deepEqual(tool.callers, ["model"]);
   const internal = agent.callable.map((s) => s.name).filter((name) => name.startsWith("pi.codemode."));
   assert.deepEqual(internal.sort(), ["pi.codemode.models.classify", "pi.codemode.models.generateImages"]);
-  // Both passages about upstream's listing section are rewritten; if upstream changes them, this fails.
-  assert.ok(!tool.description.includes("`codemode` section"), tool.description);
-  assert.ok(tool.description.includes("`await describeNamespace(name)`: find tools and read their declarations."));
+  // Upstream's description, unchanged: it points at the `codemode` section and at api().
+  assert.ok(tool.description.includes("the tools and namespaces in the `codemode` section"), tool.description);
+  assert.ok(tool.description.includes("`return await api(...)`"), tool.description);
   assert.ok(tool.description.includes("models.classify(model"));
-  // What the guidance names is still upstream's.
-  for (const name of ["ALL_TOOLS", "searchTools(", "describeTool(", "store(", "models.classify("])
-    assert.ok(tool.description.includes(name), name);
-  assert.deepEqual(await section(agent, "codemode"), { tag: undefined, text: GUIDANCE });
+  // Upstream's section names the tools scripts can call, without declarations (inlineBudget 0).
+  const listing = await section(agent, "codemode");
+  assert.match(listing.text, /^Tools scripts can call: skill, read, write, edit, bash$/m);
+  assert.ok(!listing.text.includes("tools.read("), listing.text);
+  assert.deepEqual(await section(agent, "codemode-guidance"), { tag: undefined, text: GUIDANCE });
+  const keys = agent.sections.map((s) => s.key);
+  assert.equal(keys.indexOf("codemode-guidance"), keys.indexOf("codemode") + 1);
+  for (const name of ["api()", "tools.<name>(args)"]) assert.ok(GUIDANCE.includes(name), name);
+  for (const name of ["ALL_TOOLS", "searchTools", "describeTool"]) assert.ok(!GUIDANCE.includes(name), name);
 });
 
-test("guidance: false removes the section, and an invalid value fails startup", async (t) => {
+test("inlineBudget declares tools in upstream's section", async (t) => {
+  const { agent } = await open(t, await workspace(t, { ...scriptsOnly, codemode: { inlineBudget: 4000 } }));
+  const text = (await section(agent, "codemode")).text;
+  assert.ok(text.includes("### `read`"), text);
+});
+
+test("guidance: false removes the guidance section only, and an invalid value fails startup", async (t) => {
   const { agent } = await open(t, await workspace(t, { codemode: { guidance: false } }));
-  assert.equal(await section(agent, "codemode"), undefined);
+  assert.equal(await section(agent, "codemode-guidance"), undefined);
+  assert.ok(await section(agent, "codemode"));
   assert.ok(agent.tools.some((s) => s.name === "codemode"));
   const cwd = await workspace(t, { codemode: { guidance: 5 } });
   await assert.rejects(Runtime.open(join(cwd, "session.sqlite"), { cwd, desired: "running" }, createModels()),
@@ -89,4 +103,5 @@ test("a local extension named codemode replaces the built-in one", async (t) => 
   assert.deepEqual(agent.extensions.map((e) => e.name), ["system-prompt", "workspace-agents", "skills", "coding-tools", "codemode", "mcp"]);
   assert.equal(agent.tools.find((s) => s.name === "codemode"), undefined);
   assert.equal(await section(agent, "codemode"), undefined);
+  assert.equal(await section(agent, "codemode-guidance"), undefined);
 });

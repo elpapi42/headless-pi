@@ -1,6 +1,6 @@
 {
   "name": "@elpapi42/headless-pi-tui",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "type": "module",
   "description": "Terminal chat for Headless Pi, with the look of the Pi coding agent",
   "license": "MIT",
@@ -40,9 +40,9 @@
     "prepack": "npm run build"
   },
   "dependencies": {
-    "@earendil-works/pi-ai": "1.8.0",
-    "@earendil-works/pi-coding-agent": "1.8.0",
-    "@earendil-works/pi-tui": "1.8.0",
-    "@elpapi42/headless-pi-sdk": "1.0.1"
+    "@earendil-works/pi-ai": "1.9.1",
+    "@earendil-works/pi-coding-agent": "1.9.1",
+    "@earendil-works/pi-tui": "1.9.1",
+    "@elpapi42/headless-pi-sdk": "1.1.0"
   }
 }

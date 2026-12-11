@@ -98,14 +98,14 @@ export function skillList(skills: readonly Skill[]): string | undefined {
 
 /**
  * The workspace's skills in `.hpi/skills/`, found when the harness starts, as the tagged `skills` section, with the
- * `skill` tool that loads one, described after the list. Without skills it adds neither. Settings: `callers` sets who
- * may call `skill`; `describeTools: false` leaves its description out of the section.
+ * `skill` tool that loads one. Without skills it adds neither. Settings: `callers` sets who may call `skill`;
+ * `describeTools: true` (default false) adds its declaration after the list, which scripts otherwise read with `api()`.
  */
 export const skills: BuiltinExtension = {
   name: "skills",
   async create(workspace, config) {
     const callers = config.callers("callers");
-    const describeTools = config.boolean("describeTools") ?? true;
+    const describeTools = config.boolean("describeTools") ?? false;
     const found = await findSkills(join(workspace, ".hpi", "skills"));
     if (!found.length) return defineExtension({ name: "skills" });
     const byName = new Map(found.map((skill) => [skill.name, skill]));
@@ -138,7 +138,10 @@ export const skills: BuiltinExtension = {
       },
     });
     const tools = withCallers([skill], callers);
-    const text = [list, describeTools ? toolList(tools) : undefined].filter(Boolean).join("\n\n");
+    const load = !callers || callers.includes("tools") ? "`tools.skill({ name })`" : "the `skill` tool";
+    const text = [`Load a skill with ${load} before you follow it.\n\n${list}`, describeTools ? toolList(tools) : undefined]
+      .filter(Boolean)
+      .join("\n\n");
     return defineExtension({ name: "skills", tools, sections: [section("skills", () => text)] });
   },
 };

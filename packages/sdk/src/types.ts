@@ -356,6 +356,11 @@ export interface Client {
     login(ref: HarnessRef, name: string, interaction: AuthInteraction, options?: { device?: boolean }): Promise<McpServerInfo>;
     /** Forgets the server's tokens. The provider is not told. */
     logout(ref: HarnessRef, name: string): Promise<McpServerInfo>;
+    /**
+     * Sets the server's one-line description in `.hpi/mcp.json`, which names it to the model in the `codemode` section,
+     * or removes it with an empty text. A running harness connects the server again.
+     */
+    describe(ref: HarnessRef, name: string, description: string): Promise<McpServerInfo>;
     remove(ref: HarnessRef, name: string): Promise<{ name: string; removed: true }>;
     /** Reads the file again in running harnesses and connects one server, or all, again. */
     reconnect(ref: HarnessRef, name?: string): Promise<McpServerInfo[]>;
@@ -380,4 +385,6 @@ export type McpServerInfo = {
   /** The server's name for itself. */
   title?: string;
   tools?: number;
+  /** The entry's one line about the server, set with `describe`, which the model reads in the `codemode` section. */
+  description?: string;
 };

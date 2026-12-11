@@ -41,6 +41,7 @@ function report(workspace: string, name: string, entry: Record<string, unknown>,
     enabled: entry.enabled !== false,
     auth: authOf(entry),
     signedIn: !!state && (record(state.tokens) || record(state.clientCredentials)),
+    ...(typeof entry.description === "string" && entry.description.trim() ? { description: entry.description.trim() } : {}),
     ...(invalid ? { status: "failed" as const, error: invalid } : {}),
     ...(live && !invalid
       ? { status: live.status, ...(live.error ? { error: live.error } : {}), ...(live.title ? { title: live.title } : {}), tools: live.tools }
@@ -301,6 +302,19 @@ export async function logoutServer(workspace: string, name: string, hosts: reado
   const entry = await entryOf(workspace, name);
   if (typeof entry.url === "string") await writeState(workspace, name, entry.url, undefined);
   await Promise.allSettled(hosts.map((host) => host.reconnect(name)));
+  return report(workspace, name, await entryOf(workspace, name), hosts);
+}
+
+/** Sets a server's one-line `description`, or removes it when `description` is empty; running harnesses reload it. */
+export async function describeServer(workspace: string, name: string, description: string, hosts: readonly McpHost[]): Promise<McpServerReport> {
+  const text = description.replace(/\s+/g, " ").trim();
+  await updateMcpFile(workspace, (file) => {
+    const entry = file.mcpServers[name];
+    if (!entry) throw new HpiError("mcp_server_not_found", `No MCP server named ${name} in ${workspace}/.hpi/mcp.json`);
+    if (text) entry.description = text;
+    else delete entry.description;
+  });
+  await Promise.allSettled(hosts.map((host) => host.reload()));
   return report(workspace, name, await entryOf(workspace, name), hosts);
 }
 

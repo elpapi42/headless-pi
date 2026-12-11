@@ -29,15 +29,15 @@ let images: Promise<ImageProcessor> | undefined;
  * Pi Durable's coding tools (`read`, `write`, `edit`, `bash`, and whatever upstream adds), with images prepared by
  * pi-images, and `read` changed for scripts only: a read of a whole text file gives a program calling the tool the
  * whole file, up to `maxScriptRead` bytes, while the model still gets upstream's page. Past the limit, a script's call
- * fails instead of returning part of the file. The tagged `coding-tools` section describes the tools. Settings:
- * `callers`, `maxScriptRead`, and `describeTools: false`, which leaves the section out.
+ * fails instead of returning part of the file. Scripts read the tools' declarations with `api()`; `describeTools: true`
+ * adds them as the tagged `coding-tools` section. Settings: `callers`, `maxScriptRead`, `describeTools` (default false).
  */
 export const codingTools: BuiltinExtension = {
   name: "coding-tools",
   async create(_workspace, config) {
     const callers = config.callers("callers");
     const limit = config.integer("maxScriptRead", PAGE_BYTES) ?? DEFAULT_MAX_SCRIPT_READ;
-    const describeTools = config.boolean("describeTools") ?? true;
+    const describeTools = config.boolean("describeTools") ?? false;
     images ??= createNodePiImages();
     const upstream = createCodingTools({ images: await images });
     const tools = (upstream.tools ?? []).map((tool) =>

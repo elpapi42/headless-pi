@@ -111,7 +111,11 @@ async function sections(t, config, skills = true) {
   return { skills: await text("skills"), coding: await text("coding-tools") };
 }
 
+const LOAD = "Load a skill with `tools.skill({ name })` before you follow it.";
+
 const SKILL_TEXT = [
+  LOAD,
+  "",
   "- pdf: Read, fill, merge and split PDF files.",
   "",
   "- skill({ name: string }): Load a skill by name. Returns the skill's folder and its SKILL.md.",
@@ -125,8 +129,16 @@ const SKILL_TEXT = [
   "```",
 ].join("\n");
 
-test("skills and coding-tools describe their tools in their own tagged sections", async (t) => {
+test("by default neither section declares tools: scripts read declarations with api()", async (t) => {
   const { skills, coding } = await sections(t);
+  assert.deepEqual(skills, { tag: undefined, text: `${LOAD}\n\n- pdf: Read, fill, merge and split PDF files.` });
+  assert.equal(coding, undefined);
+});
+
+const DESCRIBE = { skills: { describeTools: true }, "coding-tools": { describeTools: true } };
+
+test("describeTools: skills and coding-tools describe their tools in their own tagged sections", async (t) => {
+  const { skills, coding } = await sections(t, DESCRIBE);
   assert.deepEqual(skills, { tag: undefined, text: SKILL_TEXT });
   assert.equal(coding.tag, undefined);
   const [list, block] = coding.text.split("\n\n```ts\n");
@@ -141,17 +153,20 @@ test("skills and coding-tools describe their tools in their own tagged sections"
 });
 
 test("callers and describeTools decide what the sections say", async (t) => {
-  let { skills, coding } = await sections(t, { skills: { callers: ["tools"] }, "coding-tools": { callers: ["model"], maxScriptRead: 2097152 } });
-  assert.ok(skills.text.startsWith("- pdf: Read, fill, merge and split PDF files.\n\n```ts\n"));
+  let { skills, coding } = await sections(t, {
+    skills: { callers: ["tools"], describeTools: true },
+    "coding-tools": { callers: ["model"], maxScriptRead: 2097152, describeTools: true },
+  });
+  assert.ok(skills.text.startsWith(`${LOAD}\n\n- pdf: Read, fill, merge and split PDF files.\n\n\`\`\`ts\n`));
   assert.ok(!skills.text.includes("- skill("));
   assert.ok(!coding.text.includes("```"));
   assert.ok(coding.text.includes("Scripts receive the whole file, up to 2 MB."));
 
-  ({ skills, coding } = await sections(t, { skills: { describeTools: false }, "coding-tools": { describeTools: false } }));
-  assert.deepEqual(skills, { tag: undefined, text: "- pdf: Read, fill, merge and split PDF files." });
+  ({ skills, coding } = await sections(t, { skills: { callers: ["model"] }, "coding-tools": { describeTools: false } }));
+  assert.deepEqual(skills, { tag: undefined, text: "Load a skill with the `skill` tool before you follow it.\n\n- pdf: Read, fill, merge and split PDF files." });
   assert.equal(coding, undefined);
 
-  ({ skills, coding } = await sections(t, undefined, false));
+  ({ skills, coding } = await sections(t, { "coding-tools": { describeTools: true } }, false));
   assert.equal(skills, undefined);
   assert.ok(coding.text.startsWith("- read("));
 

@@ -146,7 +146,8 @@ export function mcpServer(item: McpServerInfo, done: string): string {
     : item.status
       ? MCP_STATUS[item.status] ?? item.status
       : "not tested";
-  return `${done} MCP server ${plain(item.name)}: ${status}.${item.error ? `\n${plain(item.error)}` : ""}`;
+  const about = item.description ? `\n${plain(item.description)}` : "";
+  return `${done} MCP server ${plain(item.name)}: ${status}.${about}${item.error ? `\n${plain(item.error)}` : ""}`;
 }
 export function models(items: ModelInfo[]): string {
   if (!items.length)

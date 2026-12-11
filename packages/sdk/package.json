@@ -1,6 +1,6 @@
 {
   "name": "@elpapi42/headless-pi-sdk",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "type": "module",
   "description": "Local multi-client Pi Durable runtime and TypeScript SDK",
   "license": "MIT",
@@ -43,12 +43,12 @@
     "prepack": "npm run build"
   },
   "dependencies": {
-    "@earendil-works/chord": "1.8.0",
-    "@earendil-works/pi-ai": "1.8.0",
-    "@earendil-works/pi-codemode": "1.8.0",
-    "@earendil-works/pi-durable": "1.8.0",
-    "@earendil-works/pi-mcp": "1.8.0",
-    "@earendil-works/pi-schema": "1.8.0",
+    "@earendil-works/chord": "1.9.1",
+    "@earendil-works/pi-ai": "1.9.1",
+    "@earendil-works/pi-codemode": "1.9.1",
+    "@earendil-works/pi-durable": "1.9.1",
+    "@earendil-works/pi-mcp": "1.9.1",
+    "@earendil-works/pi-schema": "1.9.1",
     "lmdb": "3.5.6",
     "yaml": "2.9.1"
   }

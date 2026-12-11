@@ -44,6 +44,7 @@ import {
   listServers,
   loginServer,
   logoutServer,
+  describeServer,
   reconnectServers,
   removeServer,
 } from "./builtins/mcp/manage.js";
@@ -956,6 +957,12 @@ export class Server {
       case "mcp.logout": {
         const workspace = await this.workspace(a.ref);
         return logoutServer(workspace, textField(a.name, "name", 64), this.mcpHosts(workspace));
+      }
+      case "mcp.describe": {
+        const workspace = await this.workspace(a.ref);
+        if (typeof a.description !== "string" || a.description.length > 1000)
+          throw new HpiError("invalid_request", "description must be text of at most 1000 characters");
+        return describeServer(workspace, textField(a.name, "name", 64), a.description, this.mcpHosts(workspace));
       }
       case "mcp.remove": {
         const workspace = await this.workspace(a.ref);

@@ -99,7 +99,8 @@ test("SDK and contextual CLI select conversation extensions over HTTP and reject
       (error) => JSON.parse(error.stderr).error.code === "unknown_extension");
     await check(created.id, ["beta", "optional"]);
     await client.conversations.configure("worker", created.id, {extensions: null});
-    await check(created.id, ["alpha", "beta"]);
+    // Pi Durable sends only what changed: alpha, back after a removal, comes after beta until a compaction.
+    await check(created.id, ["beta", "alpha"]);
     await assert.rejects(client.conversations.configure("worker", 999999, {extensions: null}),
       (error) => error.code === "conversation_not_found");
 

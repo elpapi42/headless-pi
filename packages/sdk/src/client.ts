@@ -685,6 +685,7 @@ export class Connection implements Client {
     login: (ref, name, interaction, options = {}) =>
       this.interactive("mcp.login", { ref, name, ...options }, interaction),
     logout: (ref, name) => this.rpc("mcp.logout", { ref, name }, 0),
+    describe: (ref, name, description) => this.rpc("mcp.describe", { ref, name, description }, 0),
     remove: (ref, name) => this.rpc("mcp.remove", { ref, name }, 0),
     reconnect: (ref, name) =>
       this.rpc("mcp.reconnect", { ref, ...(name === undefined ? {} : { name }) }, 0),

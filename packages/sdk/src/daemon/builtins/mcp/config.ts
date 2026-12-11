@@ -31,6 +31,8 @@ export type ServerConfig =
       cwd: string;
       timeoutMs: number;
       enabled: boolean;
+      /** The entry's one-line `description` of the server, for its line in the `codemode` section. */
+      description?: string;
     }
   | {
       kind: "http";
@@ -43,6 +45,7 @@ export type ServerConfig =
       oauth?: OAuthConfig;
       timeoutMs: number;
       enabled: boolean;
+      description?: string;
     };
 
 export type McpFile = { mcpServers: Record<string, Record<string, unknown>> } & Record<string, unknown>;
@@ -132,6 +135,7 @@ export function resolveServer(workspace: string, name: string, entry: unknown, e
     if (raw.enabled !== undefined && typeof raw.enabled !== "boolean") throw new Error("enabled must be true or false");
     const timeoutMs = ((raw.timeout as number | undefined) ?? DEFAULT_TIMEOUT_SECONDS) * 1000;
     const enabled = raw.enabled !== false;
+    const description = typeof raw.description === "string" && raw.description.trim() ? { description: raw.description.trim() } : {};
     if (result.kind === "stdio") {
       if (raw.cwd !== undefined && typeof raw.cwd !== "string") throw new Error("cwd must be a string");
       if (raw.args !== undefined && (!Array.isArray(raw.args) || raw.args.some((arg) => typeof arg !== "string")))
@@ -140,7 +144,7 @@ export function resolveServer(workspace: string, name: string, entry: unknown, e
       let command = expand(raw.command as string, env);
       if (command.includes("/")) command = resolve(workspace, command);
       return {
-        kind: "stdio", name, command, enabled, timeoutMs,
+        kind: "stdio", name, command, enabled, timeoutMs, ...description,
         args: ((raw.args as string[] | undefined) ?? []).map((arg) => expand(arg, env)),
         env: Object.fromEntries(Object.entries(strings(raw.env, "env")).map(([key, value]) => [key, expand(value, env)])),
         cwd: resolve(workspace, expand((raw.cwd as string | undefined) ?? ".", env)),
@@ -159,7 +163,7 @@ export function resolveServer(workspace: string, name: string, entry: unknown, e
       if (oauth.clientSecret !== undefined) oauth = { ...oauth, clientSecret: expand(oauth.clientSecret, env) };
     }
     return {
-      kind: "http", name, url: url.href, rawUrl: raw.url as string, headers, enabled, timeoutMs, ...(oauth ? { oauth } : {}),
+      kind: "http", name, url: url.href, rawUrl: raw.url as string, headers, enabled, timeoutMs, ...description, ...(oauth ? { oauth } : {}),
       ...(raw.headersCommand ? { headersCommand: raw.headersCommand as string } : {}),
     };
   } catch (error) {

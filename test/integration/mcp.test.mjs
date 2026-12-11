@@ -205,6 +205,15 @@ test("hpi mcp adds, signs in, lists, reconnects, logs out and removes servers th
   const back = await client.mcp.login("mcp-test", "tracker", person());
   assert.deepEqual([back.signedIn, back.status], [true, "connected"]);
   assert.deepEqual((await client.mcp.reconnect("mcp-test", "search")).map((s) => s.status), ["connected"]);
+
+  // describe sets the entry's one line, which the running harness's namespace takes; an empty text removes it.
+  const described = await client.mcp.describe("mcp-test", "remote", "  Fictional values,\n echoed back.  ");
+  assert.deepEqual([described.description, described.status], ["Fictional values, echoed back.", "connected"]);
+  assert.equal((await file()).mcpServers.remote.description, "Fictional values, echoed back.");
+  const cli = await promisify(execFile)(process.execPath, [CLI, "mcp", "describe", "remote", "", "-h", "mcp-test"], { env: process.env, timeout: 20000 });
+  assert.match(cli.stdout, /^Described MCP server remote: connected/);
+  assert.equal((await file()).mcpServers.remote.description, undefined);
+  await assert.rejects(client.mcp.describe("mcp-test", "missing", "x"), (error) => error.code === "mcp_server_not_found");
   assert.deepEqual(await client.mcp.remove("mcp-test", "search"), { name: "search", removed: true });
   assert.deepEqual((await client.mcp.list("mcp-test")).map((s) => s.name), ["local", "remote", "tracker"]);
   await assert.rejects(client.mcp.login("mcp-test", "local", person()), (error) => error.code === "mcp_no_login");

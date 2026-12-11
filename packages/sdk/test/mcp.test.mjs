@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, writeFile, readFile, rm, stat } from "node:fs/promises"
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createModels, fauxProvider } from "@earendil-works/pi-ai";
+import { createModels, fauxProvider, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { completeMcpSignIn, responseFromRedirectUrl, startMcpSignIn } from "@earendil-works/pi-mcp/oauth";
 import { Runtime } from "../dist/daemon/harness.js";
@@ -40,9 +40,9 @@ async function open(t, cwd) {
 }
 
 const mcpFile = async (cwd) => JSON.parse(await readFile(join(cwd, ".hpi", "mcp.json"), "utf8"));
-const section = async (agent) => {
-  const found = agent.sections.find((s) => s.key === "mcp");
-  return found && found.render({}, context);
+const section = async (agent, key = "mcp") => {
+  const found = agent.sections.find((s) => s.key === key);
+  return found && found.render({ agent }, context);
 };
 const call = (agent, name, args = {}) => {
   const tool = agent.callable.find((s) => s.name === name);
@@ -50,7 +50,7 @@ const call = (agent, name, args = {}) => {
   return tool.execute(args, { output() {} }, context);
 };
 
-test("stdio and HTTP servers connect, their tools are for scripts, and the section lists them", async (t) => {
+test("stdio and HTTP servers connect, their tools are for scripts, and each server is a code-mode namespace", async (t) => {
   const http = await fixture(t);
   const cwd = await workspace(t, {
     local: { command: process.execPath, args: [STDIO] },
@@ -62,14 +62,13 @@ test("stdio and HTTP servers connect, their tools are for scripts, and the secti
   const names = agent.callable.filter((s) => s.name.startsWith("mcp__")).map((s) => s.name);
   assert.deepEqual(names, ["mcp__local__where", "mcp__remote__echo", "mcp__remote__fail", "mcp__remote__wait", "mcp__remote__text"]);
   assert.ok(agent.callable.filter((s) => s.name.startsWith("mcp__")).every((s) => s.callers.join() === "tools"));
-  assert.equal(await section(agent), [
-    "## MCP servers",
-    "",
-    'MCP tools are named `mcp__<server>__<tool>`. In a script, `searchTools("<server> <what you need>")` finds a server\'s tools, filtering `ALL_TOOLS` by `name` on its prefix lists them all (each entry is `{ name, description }`), and `describeTool("<name>")` returns a tool\'s declaration.',
-    "",
-    "- `local` (`mcp__local__`, 1 tool): stdio-fixture",
-    "- `remote` (`mcp__remote__`, 4 tools): fixture",
-  ].join("\n"));
+  // Connected servers are listed by upstream's `codemode` section, as namespaces; the `mcp` section is for the others.
+  assert.equal(await section(agent), undefined);
+  assert.deepEqual(agent.callable.find((s) => s.name === "mcp__local__where").namespace, { name: "mcp__local", description: "stdio-fixture" });
+  assert.deepEqual(agent.callable.find((s) => s.name === "mcp__remote__echo").namespace, { name: "mcp__remote", description: "fixture" });
+  const listing = await section(agent, "codemode");
+  assert.ok(listing.includes("- mcp__local: stdio-fixture\n- mcp__remote: fixture"), listing);
+  assert.ok(!listing.includes("mcp__remote__echo"), listing);
   assert.deepEqual(host.list().map((s) => [s.name, s.status, s.tools]), [["local", "connected", 1], ["off", "disabled", 0], ["remote", "connected", 4]]);
   assert.equal(http.requests[0].message.method, "initialize");
 
@@ -96,22 +95,31 @@ test("a server that fails does not stop the harness, and the section says why", 
   const agent = await resolve();
   assert.deepEqual(agent.callable.filter((s) => s.name.startsWith("mcp__")), []);
   const text = await section(agent);
-  assert.ok(text.includes("- `gone` (`mcp__gone__`): not connected, failed"), text);
-  assert.ok(text.includes("- `login` (`mcp__login__`): not connected, needs sign-in"), text);
-  assert.ok(text.includes("- `key` (`mcp__key__`): not connected, needs credentials"), text);
+  assert.equal(text, [
+    "## MCP servers not connected",
+    "",
+    "Their tools are not available until they connect.",
+    "",
+    "- `mcp__broken` (failed)",
+    "- `mcp__gone` (failed)",
+    "- `mcp__key` (needs credentials)",
+    "- `mcp__login` (needs sign-in)",
+  ].join("\n"));
   const list = Object.fromEntries(host.list().map((s) => [s.name, s]));
   assert.equal(list.login.error, "Server login needs sign-in: run `hpi mcp login login`.");
   assert.match(list.broken.error, /mcp\.json: mcpServers\.broken: /);
   for (const server of Object.values(list)) assert.ok(!JSON.stringify(server).includes("SECRET"), JSON.stringify(server));
 });
 
-test("callers decides who calls MCP tools, and the section drops the script guidance without scripts", async (t) => {
-  const http = await fixture(t);
+test("callers decides who calls MCP tools, and a tool whose schema providers refuse is only for scripts", async (t) => {
+  const http = await fixture(t, { extraTools: [{ name: "vector", inputSchema: { type: "object", properties: { $vectorSearch: { type: "string" } } } }] });
   const cwd = await workspace(t, { remote: { url: http.url } }, { mcp: { callers: ["model"] } });
   const { agent: resolve } = await open(t, cwd);
   const agent = await resolve();
   assert.deepEqual(agent.tools.find((s) => s.name === "mcp__remote__echo").callers, ["model"]);
-  assert.ok((await section(agent)).startsWith("## MCP servers\n\nMCP tools are named `mcp__<server>__<tool>`.\n\n- `remote`"));
+  assert.deepEqual(agent.callable.find((s) => s.name === "mcp__remote__vector").callers, ["tools"]);
+  assert.equal(agent.tools.some((s) => s.name === "mcp__remote__vector"), false);
+  assert.equal(await section(agent), undefined);
   const bad = await workspace(t, {}, { mcp: { callers: [] } });
   await assert.rejects(Runtime.open(join(bad, "session.sqlite"), { cwd: bad, desired: "running" }, createModels()),
     (error) => error.code === "invalid_config" && error.message.includes("mcp.callers"));
@@ -137,7 +145,8 @@ test("reload connects new and changed servers in the running harness, and closes
   await host.reload();
   const agent = await resolve();
   assert.deepEqual(agent.callable.filter((s) => s.name.startsWith("mcp__")).map((s) => s.name).slice(0, 1), ["mcp__remote__echo"]);
-  assert.ok(!(await section(agent)).includes("`local`"));
+  assert.equal(await section(agent), undefined);
+  assert.ok(!(await section(agent, "codemode")).includes("mcp__local"));
   assert.deepEqual(host.list().map((s) => s.name), ["remote"]);
 });
 
@@ -231,23 +240,53 @@ test("the probe sends again a request that got no answer, and says why when the 
   assert.deepEqual(await probe(entry, signal, never), { kind: "failed", error: "Server remote did not answer: fetch failed (UND_ERR_SOCKET)" });
 });
 
-test("the section adds a server's description to its line and its instructions after the list, cut at 4 KB", async (t) => {
+test("a namespace is described by the entry, else the server, else its instructions; api() shows the instructions", async (t) => {
   const tracker = await fixture(t, { description: "Find and manage\n  fictional issues.", instructions: "Send real newlines, not \\n." });
-  const notes = await fixture(t, { instructions: `${"é".repeat(3000)}TAIL` });
+  const notes = await fixture(t, { instructions: `Notes of the team.\n${"é".repeat(3000)}TAIL` });
   const cwd = await workspace(t, {
     tracker: { url: tracker.url },
     notes: { url: notes.url },
-    broken: { url: `${tracker.base}/broken-missing` },
+    named: { url: notes.url, description: "  The team's notes, by date.  " },
+    broken: { url: `${tracker.base}/broken-missing`, description: "A server that never answers." },
   });
   const { agent: resolve } = await open(t, cwd);
-  const text = await section(await resolve());
-  const [list, ...blocks] = text.split("\n\n### ");
-  assert.match(list, /^- `tracker` \(`mcp__tracker__`, 4 tools\): fixture\. Find and manage fictional issues\.$/m);
-  assert.match(list, /^- `notes` \(`mcp__notes__`, 4 tools\): fixture$/m);
-  assert.match(list, /^- `broken` \(`mcp__broken__`\): not connected, failed$/m);
-  assert.deepEqual(blocks.map((b) => b.split("\n")[0]), ["Instructions from `notes`", "Instructions from `tracker`"]);
-  assert.equal(blocks[1], "Instructions from `tracker`\n\nSend real newlines, not \\n.");
-  const cut = blocks[0].split("\n\n")[1];
-  assert.equal(cut, "é".repeat(2048));
-  assert.ok(blocks[0].endsWith("\n\n(Cut: the server's instructions are longer than 4 KB.)"));
+  const agent = await resolve();
+  const namespace = (server) => agent.callable.find((s) => s.name.startsWith(`mcp__${server}__`)).namespace;
+  assert.deepEqual(namespace("tracker"), { name: "mcp__tracker", description: "Find and manage fictional issues.", instructions: "Send real newlines, not \\n." });
+  assert.equal(namespace("notes").description, "Notes of the team.");
+  assert.equal(namespace("named").description, "The team's notes, by date.");
+  // Instructions are cut at 4 KB, at a character.
+  assert.ok(namespace("notes").instructions.endsWith("\n\n(Cut: the server's instructions are longer than 4 KB.)"));
+  assert.ok(Buffer.byteLength(namespace("notes").instructions) < 4200);
+  assert.equal(await section(agent), "## MCP servers not connected\n\nTheir tools are not available until they connect.\n\n- `mcp__broken` (failed): A server that never answers.");
+});
+
+test("a script finds a server's tools with api() and calls one as api() shows it", async (t) => {
+  const http = await fixture(t, { instructions: "Echo what you are given." });
+  const cwd = await workspace(t, { remote: { url: http.url, description: "Echoes fictional values." } });
+  const code = `
+    const docs = await api("remote");
+    const echoed = await tools.mcp__remote__echo({ value: "a" });
+    return JSON.stringify({ docs, echoed });
+  `;
+  const faux = fauxProvider();
+  let seen;
+  faux.setResponses([
+    fauxAssistantMessage([fauxToolCall("codemode", { code }, { id: "c1" })], { stopReason: "toolUse" }),
+    (ctx) => { seen = ctx.messages.find((m) => m.role === "toolResult"); return fauxAssistantMessage("done"); },
+  ]);
+  const models = createModels();
+  models.setProvider(faux.provider);
+  const spec = { cwd, desired: "running" };
+  const runtime = await Runtime.open(join(cwd, "session.sqlite"), spec, models);
+  t.after(() => runtime.close());
+  const conversation = await runtime.create(spec, { model: "faux/faux-1" });
+  await runtime.send(conversation.id, "go", { requestId: "r1", wait: true });
+  assert.equal(seen.isError, false, JSON.stringify(seen.content));
+  const text = seen.content.filter((c) => c.type === "text").map((c) => c.text).join("");
+  const { docs, echoed } = JSON.parse(text.slice(text.indexOf("Output:\n") + 8));
+  assert.match(docs, /mcp__remote/);
+  assert.match(docs, /Echo what you are given\./);
+  assert.match(docs, /tools\.mcp__remote__echo\(args: \{ value: string \}\)/);
+  assert.deepEqual(echoed, { value: "a" });
 });

@@ -1,6 +1,6 @@
 {
   "name": "@elpapi42/headless-pi-sdk",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "type": "module",
   "description": "Local multi-client Pi Durable runtime and TypeScript SDK",
   "license": "MIT",

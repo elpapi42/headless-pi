@@ -6,7 +6,6 @@ import { join } from "node:path";
 import { createModels, fauxProvider, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { Runtime } from "../dist/daemon/harness.js";
-import { GUIDANCE } from "../dist/daemon/builtins/codemode.js";
 
 async function workspace(t, config) {
   const cwd = await mkdtemp(join(tmpdir(), "hpi-codemode-"));
@@ -37,7 +36,7 @@ const section = async (agent, key) => {
 
 const scriptsOnly = { "coding-tools": { callers: ["tools"] }, skills: { callers: ["tools"] } };
 
-test("codemode is upstream's: its tool, its section of tools and namespaces, api(), and guidance after it", async (t) => {
+test("codemode is upstream's: its tool, its section of tools and namespaces, and api(), and nothing else", async (t) => {
   const { agent } = await open(t, await workspace(t, scriptsOnly));
   const tool = agent.tools.find((s) => s.name === "codemode");
   assert.deepEqual(tool.callers, ["model"]);
@@ -51,27 +50,14 @@ test("codemode is upstream's: its tool, its section of tools and namespaces, api
   const listing = await section(agent, "codemode");
   assert.match(listing.text, /^Tools scripts can call: skill, read, write, edit, bash$/m);
   assert.ok(!listing.text.includes("tools.read("), listing.text);
-  assert.deepEqual(await section(agent, "codemode-guidance"), { tag: undefined, text: GUIDANCE });
-  const keys = agent.sections.map((s) => s.key);
-  assert.equal(keys.indexOf("codemode-guidance"), keys.indexOf("codemode") + 1);
-  for (const name of ["api()", "tools.<name>(args)"]) assert.ok(GUIDANCE.includes(name), name);
-  for (const name of ["ALL_TOOLS", "searchTools", "describeTool"]) assert.ok(!GUIDANCE.includes(name), name);
+  // No section of its own besides upstream's: how to work in scripts is the workspace's system prompt.
+  assert.deepEqual(agent.extensions.find((e) => e.name === "codemode").sections.map((s) => s.key), ["codemode"]);
 });
 
 test("inlineBudget declares tools in upstream's section", async (t) => {
   const { agent } = await open(t, await workspace(t, { ...scriptsOnly, codemode: { inlineBudget: 4000 } }));
   const text = (await section(agent, "codemode")).text;
   assert.ok(text.includes("### `read`"), text);
-});
-
-test("guidance: false removes the guidance section only, and an invalid value fails startup", async (t) => {
-  const { agent } = await open(t, await workspace(t, { codemode: { guidance: false } }));
-  assert.equal(await section(agent, "codemode-guidance"), undefined);
-  assert.ok(await section(agent, "codemode"));
-  assert.ok(agent.tools.some((s) => s.name === "codemode"));
-  const cwd = await workspace(t, { codemode: { guidance: 5 } });
-  await assert.rejects(Runtime.open(join(cwd, "session.sqlite"), { cwd, desired: "running" }, createModels()),
-    (error) => error.code === "invalid_config" && error.message.includes("codemode.guidance must be true or false"));
 });
 
 test("a script calls the built-in tools", async (t) => {
@@ -103,5 +89,4 @@ test("a local extension named codemode replaces the built-in one", async (t) => 
   assert.deepEqual(agent.extensions.map((e) => e.name), ["system-prompt", "workspace-agents", "skills", "coding-tools", "codemode", "mcp"]);
   assert.equal(agent.tools.find((s) => s.name === "codemode"), undefined);
   assert.equal(await section(agent, "codemode"), undefined);
-  assert.equal(await section(agent, "codemode-guidance"), undefined);
 });

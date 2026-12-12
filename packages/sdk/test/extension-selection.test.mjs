@@ -35,9 +35,9 @@ async function fixture(t) {
   };
 }
 
-const BUILTINS = ["system-prompt", "workspace-agents", "skills", "coding-tools", "codemode", "mcp"];
+const BUILTINS = ["system-prompt", "workspace-agents", "skills", "coding-tools", "codemode", "mcp", "harness"];
 const BUILTIN_TOOLS = ["skill", "read", "write", "edit", "bash", "codemode"];
-const BUILTIN_SECTIONS = ["system", "agents", "skills", "coding-tools", "codemode", "mcp"];
+const BUILTIN_SECTIONS = ["system", "agents", "skills", "coding-tools", "codemode", "mcp", "harness"];
 
 /** The local extensions a conversation selects; built-in extensions come first when selected, and have no tools. */
 async function selected(runtime, id) {
@@ -216,7 +216,7 @@ test("system-prompt is a built-in extension: SYSTEM.md as the untagged system se
     t.after(() => runtime.close());
     const conversation = await runtime.create(f.spec, {model: "faux/faux-1"});
     const agent = await (await runtime.conversation(conversation.id)).agent(context);
-    assert.deepEqual(agent.extensions.map((extension) => extension.name), ["system-prompt", "workspace-agents", "skills", "coding-tools", "codemode", "mcp", "alpha", "beta", "optional"]);
+    assert.deepEqual(agent.extensions.map((extension) => extension.name), ["system-prompt", "workspace-agents", "skills", "coding-tools", "codemode", "mcp", "harness", "alpha", "beta", "optional"]);
     return systemSection(runtime, conversation.id);
   };
   assert.deepEqual(await open(), {tag: false, text: undefined});
@@ -258,7 +258,7 @@ test("built-in extensions follow selection, and a local extension with the same 
   try {
     const conversation = await runtime.create(f.spec, {model: "faux/faux-1"});
     const agent = await (await runtime.conversation(conversation.id)).agent(context);
-    assert.deepEqual(agent.extensions.map((extension) => extension.name), ["system-prompt", "workspace-agents", "skills", "coding-tools", "codemode", "mcp", "alpha", "beta", "optional"]);
+    assert.deepEqual(agent.extensions.map((extension) => extension.name), ["system-prompt", "workspace-agents", "skills", "coding-tools", "codemode", "mcp", "harness", "alpha", "beta", "optional"]);
     assert.deepEqual(await systemSection(runtime, conversation.id), {tag: false, text: "local prompt"});
     const removed = await runtime.create(f.spec, {model: "faux/faux-1", extensions: {remove: ["system-prompt"]}});
     assert.equal(await systemSection(runtime, removed.id), undefined);

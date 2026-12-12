@@ -36,6 +36,7 @@ export const ROUTES = {
   "harness.start": post("/v1/harness/start", [], ["ref", "name", "baseDir"]),
   "harness.stop": post("/v1/harness/stop", ["harness"]),
   "harness.destroy": post("/v1/harness/destroy", ["harness"]),
+  "harness.reload": post("/v1/harness/reload", ["harness"]),
   "conversation.list": get("/v1/conversation/list", ["harness", "limit", "cursor"]),
   "conversation.create": post("/v1/conversation/create", ["harness"], ["model", "fork", "at", "extensions", "requestId"]),
   "conversation.configure": post("/v1/conversation/configure", ["harness", "conversation"], ["extensions", "model"]),

@@ -86,7 +86,7 @@ test("a local extension named codemode replaces the built-in one", async (t) => 
   await mkdir(join(cwd, ".hpi", "extensions"), { recursive: true });
   await writeFile(join(cwd, ".hpi", "extensions", "codemode.mjs"), `export default { name: "codemode" };`);
   const { agent } = await open(t, cwd);
-  assert.deepEqual(agent.extensions.map((e) => e.name), ["system-prompt", "workspace-agents", "skills", "coding-tools", "codemode", "mcp"]);
+  assert.deepEqual(agent.extensions.map((e) => e.name), ["system-prompt", "workspace-agents", "skills", "coding-tools", "codemode", "mcp", "harness"]);
   assert.equal(agent.tools.find((s) => s.name === "codemode"), undefined);
   assert.equal(await section(agent, "codemode"), undefined);
 });

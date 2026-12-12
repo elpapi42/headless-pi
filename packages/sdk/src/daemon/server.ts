@@ -814,6 +814,10 @@ export class Server {
         this.store.desire(id, desired);
         return this.reconciler.converge(id, desired);
       }
+      case "harness.reload": {
+        const id = this.store.resolve(ref());
+        return { id, ...(await this.reconciler.runtime(id).reload()) };
+      }
       case "conversation.list":
         return this.reconciler.conversations(
           ref(),

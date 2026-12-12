@@ -228,6 +228,20 @@ test(
         ),
         { aborted: true },
       );
+      // A reload applies the changed workspace; a failed one changes nothing and says why.
+      await mkdir(join(project, ".hpi", "extensions"), { recursive: true });
+      await writeFile(join(project, ".hpi", "SYSTEM.md"), "Reloaded prompt.");
+      assert.match(
+        (await run("harness", "reload", "worker")).stdout,
+        /^Harness \S+ reloaded\. Extensions: system-prompt, .*harness\.\n$/,
+      );
+      const reloaded = JSON.parse((await run("harness", "reload", "worker", "--json")).stdout);
+      assert.equal(reloaded.id, harness.id);
+      assert.ok(reloaded.extensions.includes("harness"));
+      await writeFile(join(project, ".hpi", "extensions", "broken.mjs"), "export default {");
+      await assert.rejects(run("--json", "harness", "reload", "worker"), (error) =>
+        JSON.parse(error.stderr).error.code === "invalid_extension" && /broken\.mjs/.test(error.stderr));
+      await rm(join(project, ".hpi", "extensions", "broken.mjs"));
       assert.match(
         (await run("harness", "stop", "worker")).stdout,
         /is stopped/,

@@ -87,8 +87,13 @@ process.stdout.write(output);process.stderr.write(result.stderr||'');process.exi
 
     await execute("/usr/bin/systemctl", ["--user", "stop", unit], {env: busEnv});
     assert.equal((await restartDaemon({timeoutMs: 10000})).stateDir, stateDir);
+    // A local extension that fails to load is left out: the harness still starts.
     await writeFile(extension, 'throw new Error("reload proof");');
-    await assert.rejects(restartDaemon({timeoutMs: 10000}), (error) => error.code === "recovery_failed");
+    await restartDaemon({timeoutMs: 10000});
+    client = await connect();
+    assert.equal((await client.harnesses.list()).find((item) => item.id === harness.id).actual, "running");
+    await client.close();
+    client = undefined;
     await writeFile(extension, 'export default {name:"startup"};');
     await restartDaemon({timeoutMs: 10000});
     assert.deepEqual(await stopDaemon({timeoutMs: 10000}), {stopped: true});

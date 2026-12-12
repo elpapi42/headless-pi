@@ -86,7 +86,7 @@ hpi watch
 hpi send 'Inspect this project' --wait
 ```
 
-Commands take a harness with `-h <id|name>`. Without it they use `HPI_HARNESS`, and then the harness of the exact canonical current directory. Commands that need one conversation select it only when the harness has exactly one. Harness start, stop, and destroy use optional positional targets, for example `hpi harness stop worker`.
+Commands take a harness with `-h <id|name>`. Without it they use `HPI_HARNESS`, and then the harness of the exact canonical current directory. Commands that need one conversation select it only when the harness has exactly one. Harness start, stop, destroy, and reload use optional positional targets, for example `hpi harness stop worker`.
 
 Other harness-scoped commands accept only `-h, --harness` for explicit harness selection and `-c, --conversation` when applicable, for example `hpi send 'Continue' -h worker -c 2`. Help uses `--help` or `hpi help`.
 
@@ -163,7 +163,7 @@ Headless Pi discovers local extension entry points inside `<cwd>/.hpi/extensions
 - Immediate folders with a `package.json` containing `"pi": { "extensions": ["./src/main.ts"] }`. Entries are explicit relative paths to supported module files. An empty array selects no extensions.
 - Immediate folders without that declaration, using the first available `index.ts`, `index.js`, `index.mts`, or `index.mjs`, in that order.
 
-Headless Pi sorts entry-point paths and loads each real file once, including when symlinks or manifest entries refer to it more than once. Discovery stops after the immediate folders. Entry points import helper modules normally. Invalid manifests, missing declared files, and load failures prevent harness startup and report the affected path.
+Headless Pi sorts entry-point paths and loads each real file once, including when symlinks or manifest entries refer to it more than once. Discovery stops after the immediate folders. Entry points import helper modules normally. At startup, an entry that is invalid or fails to load is left out and logged with its path; the harness starts without it.
 
 Place or clone extensions into this folder yourself and install their dependencies yourself. Headless Pi does not download, clone, update, or install packages. Manifest paths do not expand globs.
 
@@ -182,7 +182,7 @@ export default {
 };
 ```
 
-Headless Pi also ships built-in extensions, installed before the local ones. `system-prompt` adds `<cwd>/.hpi/SYSTEM.md` as the system prompt, `workspace-agents` adds the workspace's `AGENTS.md`, `skills` lists the skills in `<cwd>/.hpi/skills/` and brings the `skill` tool that loads one, `coding-tools` brings Pi Durable's `read`, `write`, `edit`, and `bash`, `codemode` brings Pi Durable's code mode tool, whose scripts call the other tools, with a section on working in scripts, and `mcp` connects the MCP servers of `<cwd>/.hpi/mcp.json` and brings their tools, for scripts by default. Each adds nothing when its files are missing or empty. A local extension with the same name replaces a built-in one. See [built-in extensions](packages/sdk/README.md#built-in-extensions). Extensions share the daemon process. A blocking or fatal extension can affect every harness. Restart the daemon after editing extension code because Node caches imported modules.
+Headless Pi also ships built-in extensions, installed before the local ones. `system-prompt` adds `<cwd>/.hpi/SYSTEM.md` as the system prompt, `workspace-agents` adds the workspace's `AGENTS.md`, `skills` lists the skills in `<cwd>/.hpi/skills/` and brings the `skill` tool that loads one, `coding-tools` brings Pi Durable's `read`, `write`, `edit`, and `bash`, `codemode` brings Pi Durable's code mode as it is, whose scripts call the other tools, `mcp` connects the MCP servers of `<cwd>/.hpi/mcp.json` and brings their tools, for scripts by default, and `harness` adds a short section pointing the agent at Headless Pi's documentation for agents. Each adds nothing when its files are missing or empty. A local extension with the same name replaces a built-in one. See [built-in extensions](packages/sdk/README.md#built-in-extensions). Extensions share the daemon process. A blocking or fatal extension can affect every harness. After a change to the workspace (`.hpi/` or `AGENTS.md`), run `hpi harness reload`: it loads the workspace again, imports the changed extension code, and installs it without stopping the conversations; if anything fails to load, nothing changes and it says why. The `harness` built-in tells the agent it can change and operate its own harness, and points it at the documentation for agents shipped in the SDK package (`packages/sdk/docs/`).
 
 Set ordered harness defaults in `<cwd>/.hpi/config.json`:
 
@@ -190,7 +190,7 @@ Set ordered harness defaults in `<cwd>/.hpi/config.json`:
 {"defaultExtensions": ["system-prompt", "coding-tools", "codemode"]}
 ```
 
-Values are registered extension names, not folder names. Missing configuration enables all installed extensions; an empty array enables none by default. Invalid configuration and unknown names fail startup. Restart the daemon after changing the file. Headless Pi still imports every discovered module, including extensions omitted from defaults.
+Values are registered extension names, not folder names. Missing configuration enables all installed extensions; an empty array enables none by default. Invalid configuration and unknown names fail startup, except a name whose extension failed to load, which is left out. Run `hpi harness reload` after changing the file. Headless Pi still imports every discovered module, including extensions omitted from defaults.
 
 Conversations can add or remove installed extensions relative to defaults. The SDK accepts `extensions: { add?: string[]; remove?: string[] }` on creation and `conversations.configure()`. Set `extensions: null` on configuration to inherit defaults again. Exact conversation lists are unsupported. Policies persist through native Pi Durable storage and follow future default changes.
 

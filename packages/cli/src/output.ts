@@ -9,6 +9,7 @@ import type {
   CredentialInfo,
   ErrorInfo,
   HarnessInfo,
+  HarnessReload,
   ModelInfo,
   SendReceipt,
 } from "@elpapi42/headless-pi-sdk";
@@ -73,6 +74,9 @@ export function harnessResult(
   if (action === "destroy")
     return `Harness ${plain(item.id)} destroyed. The project directory and shared credentials were preserved.`;
   return `Harness ${plain(item.id)}${item.name ? ` (${plain(item.name)})` : ""} is ${plain(item.actual)} in ${plain(item.cwd)}.`;
+}
+export function harnessReload(result: HarnessReload): string {
+  return `Harness ${plain(result.id)} reloaded. Extensions: ${result.extensions.map(plain).join(", ") || "none"}.`;
 }
 export function shellArgument(value: string): string {
   return /^[a-zA-Z0-9_./:-]+$/.test(value)

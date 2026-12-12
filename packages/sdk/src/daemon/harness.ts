@@ -15,6 +15,7 @@ import type {
   EntryId,
   Extension,
   HarnessOptions,
+  Registry,
   RegistryReader,
   Storage,
 } from "@earendil-works/pi-durable";
@@ -32,9 +33,20 @@ import { extensionSelection, idField, HpiError, textField } from "../protocol.js
 import { Activities } from "./activities.js";
 import { ActivityCapture } from "./activity-capture.js";
 import { ActivityStore } from "./activity-store.js";
-import { type BuiltinHost, builtins } from "./builtins/index.js";
-import { Config } from "./config.js";
-import { discoverExtensions } from "./extensions.js";
+import { type BuiltinSlot, load } from "./loader.js";
+
+/** The workspace's extensions as a harness installed them: the built-ins, and `defaultExtensions`. */
+type Loaded = {
+  /** Counts loads; a reload imports local extensions under new URLs. */
+  generation: number;
+  slots: Map<string, BuiltinSlot>;
+  defaults?: string[];
+};
+
+/** Reports a local extension the harness left out, in the daemon's log. */
+function warn(cwd: string, error: HpiError): void {
+  process.stderr.write(JSON.stringify({ warning: { harness: cwd, code: error.code, message: error.message } }) + "\n");
+}
 
 const creationRequest = (kind: string) => defineDocFamily<{ fingerprint: string; conversationId: number }, null>({
   kind, scope: "session", version: 1, family: true,
@@ -94,11 +106,15 @@ export class Runtime {
   private hooks?: ReturnType<typeof registerHooks>;
   private closeBuiltins?: () => Promise<unknown>;
   /** What built-in extensions gave the daemon to control them, by extension name. */
-  services = new Map<string, unknown>();
+  readonly services = new Map<string, unknown>();
+  private cwd = "";
+  /** The installed load of the workspace's extensions. Unset when read-only. */
+  private loaded?: Loaded;
+  private reloading: Promise<unknown> = Promise.resolve();
   private constructor(
     readonly native: Harness,
     readonly storage: Storage,
-    private readonly registry: RegistryReader,
+    private readonly registry: Registry,
     private readonly models: HarnessOptions["models"],
     private readonly activities?: Activities,
   ) {}
@@ -114,15 +130,24 @@ export class Runtime {
     } = {},
   ): Promise<Runtime> {
     const registry = createRegistry();
-    const closers: (() => Promise<void>)[] = [];
-    const services = new Map<string, unknown>();
-    const closeBuiltins = () => Promise.allSettled(closers.map((close) => close()));
+    const loaded: Loaded = { generation: 1, slots: new Map() };
+    const closeBuiltins = () => Promise.allSettled([...loaded.slots.values()].map((slot) => slot.close()));
     let settings: HarnessOptions["settings"];
     let hooks: ReturnType<typeof registerHooks> | undefined;
     if (!options.readOnly) {
       const project = pathToFileURL(
         spec.cwd.endsWith("/") ? spec.cwd : spec.cwd + "/",
       ).href;
+      const extensions = pathToFileURL(join(spec.cwd, ".hpi", "extensions") + "/").href;
+      // After a reload, a local extension's own modules resolve to new URLs, so Node imports them again. The packages
+      // they depend on, in their node_modules, stay loaded.
+      const fresh = (result: { url: string }, conditions: readonly string[] | undefined) => {
+        if (loaded.generation === 1 || conditions?.includes("require")) return result;
+        if (!result.url.startsWith(extensions) || result.url.includes("/node_modules/")) return result;
+        const url = new URL(result.url);
+        url.searchParams.set("hpi-load", String(loaded.generation));
+        return { ...result, url: url.href };
+      };
       hooks = registerHooks({
         resolve(specifier, parent, next) {
           // Node's next() mutates its context. Retain the extension's location for a failed runtime lookup.
@@ -141,86 +166,17 @@ export class Runtime {
                 throw error;
             }
           }
-          return next(specifier, localParent);
+          return fresh(next(specifier, localParent), parent.conditions);
         },
       });
       try {
-        const config = await Config.read(spec.cwd);
-        // Local extensions load first, so a built-in one they replace is never created.
-        const local: Extension[] = [];
-        const directory = join(spec.cwd, ".hpi", "extensions");
-        for (const file of await discoverExtensions(directory)) {
-          try {
-            const module = await import(pathToFileURL(file).href);
-            const exports: unknown[] = Array.isArray(module.default)
-              ? module.default
-              : [module.default];
-            if (
-              exports.some(
-                (extension) =>
-                  !extension ||
-                  typeof extension !== "object" ||
-                  typeof (extension as Extension).name !== "string",
-              )
-            )
-              throw new Error(
-                "Must default-export a Durable extension or array of extensions",
-              );
-            local.push(...(exports as Extension[]));
-          } catch (error) {
-            throw new HpiError(
-              "invalid_extension",
-              `Failed to load extension ${file}: ${String(error)}`,
-            );
-          }
-        }
-        for (const builtin of builtins) {
-          // A local extension of the same name takes the built-in's place.
-          const replacement = local.find((extension) => extension.name === builtin.name);
-          if (replacement) {
-            registry.install(replacement);
-            continue;
-          }
-          let installed: Extension | undefined;
-          let latest: Extension | undefined;
-          const host: BuiltinHost = {
-            replace(extension) {
-              if (!installed) {
-                latest = extension;
-                return;
-              }
-              if (registry.snapshot().extension(builtin.name) !== installed) return;
-              installed = extension;
-              registry.install(extension);
-            },
-            onClose: (close) => void closers.push(close),
-            provide: (service) => void services.set(builtin.name, service),
-          };
-          let extension: Extension;
-          try {
-            extension = await builtin.create(spec.cwd, config.section(builtin.name), host);
-          } catch (error) {
-            if (error instanceof HpiError) throw error;
-            throw new HpiError(
-              "invalid_extension",
-              `Built-in extension ${builtin.name}: ${String(error)}`,
-            );
-          }
-          installed = latest ?? extension;
-          registry.install(installed);
-        }
-        for (const extension of local) registry.install(extension);
-        const defaults = config.names("defaultExtensions");
-        if (defaults !== undefined) {
-          try {
-            settings = { extensions: installedExtensions(registry, defaults) };
-          } catch (error) {
-            throw new HpiError(
-              "invalid_config",
-              `Invalid ${config.file}: defaultExtensions: ${String(error)}`,
-            );
-          }
-        }
+        // A local extension that fails to load is left out, so the harness still starts.
+        const first = await load(spec.cwd, registry, { skip: (error) => warn(spec.cwd, error) });
+        first.install();
+        loaded.slots = first.slots;
+        loaded.defaults = first.defaults;
+        settings = () =>
+          loaded.defaults === undefined ? undefined : { extensions: installedExtensions(registry, loaded.defaults) };
       } catch (error) {
         hooks.deregister();
         await closeBuiltins();
@@ -284,7 +240,9 @@ export class Runtime {
       runtime.environments = envs;
       runtime.closeHistory = ownedHistory?.close;
       runtime.closeBuiltins = closeBuiltins;
-      runtime.services = services;
+      runtime.cwd = spec.cwd;
+      if (!options.readOnly) runtime.loaded = loaded;
+      runtime.provideServices();
       return runtime;
     } catch (error) {
       hooks?.deregister();
@@ -299,6 +257,35 @@ export class Runtime {
   }
   resume(): void {
     this.native.resume();
+  }
+  /**
+   * Loads the workspace's extensions again, as at start (config.json, SYSTEM.md, AGENTS.md, skills, local extensions
+   * imported anew), and installs them in place of the current ones. Built-ins marked `keep` (MCP) stay as they are.
+   * When anything fails to load, nothing changes and the error lists every failure. Conversations keep running; their
+   * next model request sees the change. Returns the installed extensions' names.
+   */
+  async reload(): Promise<{ extensions: string[] }> {
+    const result = this.reloading.then(() => this.reloadOnce());
+    this.reloading = result.catch(() => {});
+    return result;
+  }
+  private async reloadOnce(): Promise<{ extensions: string[] }> {
+    const loaded = this.loaded;
+    if (!loaded) throw new HpiError("not_supported", "A read-only harness does not load extensions");
+    loaded.generation++;
+    const next = await load(this.cwd, this.registry, { previous: loaded.slots });
+    // Installed and recorded in one synchronous step, so the defaults always name installed extensions.
+    const replaced = next.install(loaded.slots);
+    loaded.slots = next.slots;
+    loaded.defaults = next.defaults;
+    this.provideServices();
+    await Promise.all(replaced.map((slot) => slot.close()));
+    return { extensions: this.registry.snapshot().installed().map((extension) => extension.name) };
+  }
+  private provideServices(): void {
+    this.services.clear();
+    for (const [name, slot] of this.loaded?.slots ?? [])
+      if (slot.service !== undefined) this.services.set(name, slot.service);
   }
   async summary(id: ConversationId): Promise<ConversationSummary> {
     const record = await this.native.commit(

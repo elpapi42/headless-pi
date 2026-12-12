@@ -44,6 +44,7 @@ hpi harness start [path|id|name] [--name <name>]
 hpi harness list
 hpi harness stop [harness]
 hpi harness destroy [harness]
+hpi harness reload [harness]
 hpi conversation create [-h <harness>] --model <provider/model> [--request-id <id>] [--add-extension <name>] [--remove-extension <name>]
 hpi conversation create [-h <harness>] --fork <conversation> [--at <entry>] [--model <provider/model>] [--add-extension <name>] [--remove-extension <name>]
 hpi conversation configure [-h <harness>] [-c <conversation>] [--model <provider/model>] [--add-extension <name>] [--remove-extension <name>] [--inherit-extensions]

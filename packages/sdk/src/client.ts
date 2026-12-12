@@ -503,6 +503,7 @@ export class Connection implements Client {
     list: () => this.rpc("harness.list", {}),
     stop: (ref) => this.rpc("harness.stop", { ref }),
     destroy: (ref) => this.rpc("harness.destroy", { ref }),
+    reload: (ref) => this.rpc("harness.reload", { ref }),
   };
   readonly conversations: Client["conversations"] = {
     create: (ref, options) => this.rpc("conversation.create", { ref, ...options }),

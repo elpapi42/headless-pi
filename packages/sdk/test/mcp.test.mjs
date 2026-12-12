@@ -161,7 +161,7 @@ test("a local extension named mcp replaces the built-in one, which never connect
   const { agent: resolve, host } = await open(t, cwd);
   const agent = await resolve();
   assert.equal(host, undefined);
-  assert.deepEqual(agent.extensions.map((e) => e.name), ["system-prompt", "workspace-agents", "skills", "coding-tools", "codemode", "mcp"]);
+  assert.deepEqual(agent.extensions.map((e) => e.name), ["system-prompt", "workspace-agents", "skills", "coding-tools", "codemode", "mcp", "harness"]);
   assert.equal(await section(agent), undefined);
   assert.equal(http.requests.length, 0);
 });

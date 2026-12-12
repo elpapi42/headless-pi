@@ -196,7 +196,7 @@ test("native runtime executes tools from files, folder imports, and manifest exp
   }
 });
 
-test("native startup reports import and export failures with the entry-point path", async (t) => {
+test("startup leaves out an extension that fails to import or export, and logs it with the entry-point path", async (t) => {
   for (const [name, source] of [
     ["import", 'import "./missing-helper.mjs"; export default { name: "bad" };'],
     ["export", "export default function () {};"],
@@ -204,18 +204,34 @@ test("native startup reports import and export failures with the entry-point pat
     await t.test(name, async (t) => {
       const { cwd, write } = await project(t);
       const entry = await write("package/index.mjs", source);
-      await assert.rejects(
-        Runtime.open(
-          join(cwd, "session.sqlite"),
-          { cwd, desired: "running" },
-          createModels(),
-        ),
-        (error) => {
-          assert.equal(error.code, "invalid_extension");
-          assert.ok(error.message.includes(entry));
-          return true;
-        },
-      );
+      await write("good.mjs", 'export default { name: "good" };');
+      const logged = [];
+      const original = process.stderr.write;
+      process.stderr.write = (chunk, ...rest) => {
+        if (String(chunk).includes('"warning"')) logged.push(JSON.parse(String(chunk)).warning);
+        else return original.call(process.stderr, chunk, ...rest);
+        return true;
+      };
+      let runtime;
+      try {
+        const models = createModels();
+        models.setProvider(fauxProvider().provider);
+        runtime = await Runtime.open(join(cwd, "session.sqlite"), { cwd, desired: "running" }, models);
+      } finally {
+        process.stderr.write = original;
+      }
+      try {
+        const created = await runtime.create({ cwd, desired: "running" }, { model: "faux/faux-1" });
+        const agent = await (await runtime.conversation(created.id)).agent((await import("@earendil-works/chord/context")).BACKGROUND_CONTEXT);
+        assert.ok(agent.extensions.some((extension) => extension.name === "good"));
+        assert.ok(!agent.extensions.some((extension) => extension.name === "bad"));
+        assert.equal(logged.length, 1);
+        assert.equal(logged[0].code, "invalid_extension");
+        assert.ok(logged[0].message.includes(entry));
+        assert.equal(logged[0].harness, cwd);
+      } finally {
+        await runtime.close();
+      }
     });
   }
 });

@@ -65,24 +65,38 @@ async function folderEntries(directory: string): Promise<string[]> {
   return [];
 }
 
-export async function discoverExtensions(directory: string): Promise<string[]> {
-  const entries = await readdir(directory, { withFileTypes: true }).catch(
-    (error: NodeJS.ErrnoException) => {
-      if (error.code === "ENOENT") return [];
-      throw invalid(directory, `Cannot read extension directory: ${error.message}`);
-    },
-  );
+/**
+ * The entry points of the local extensions in `directory`. An entry that cannot be read or is invalid fails the whole
+ * discovery, unless `skip` is given: then it is passed to `skip` and the other entries are still found.
+ */
+export async function discoverExtensions(directory: string, skip?: (error: HpiError) => void): Promise<string[]> {
+  const failed = (error: unknown, file: string, message: string): void => {
+    const failure = error instanceof HpiError ? error : invalid(file, `${message}: ${String(error)}`);
+    if (!skip) throw failure;
+    skip(failure);
+  };
+  let entries: import("node:fs").Dirent[] = [];
+  try {
+    entries = await readdir(directory, { withFileTypes: true });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT")
+      failed(invalid(directory, `Cannot read extension directory: ${(error as Error).message}`), directory, "");
+  }
   const candidates: string[] = [];
   for (const entry of entries) {
     const file = resolve(directory, entry.name);
-    let kind;
     try {
-      kind = entry.isSymbolicLink() ? await stat(file) : entry;
+      let kind;
+      try {
+        kind = entry.isSymbolicLink() ? await stat(file) : entry;
+      } catch (error) {
+        throw invalid(file, `Cannot read extension path: ${String(error)}`);
+      }
+      if (kind.isFile() && isExtensionFile(entry.name)) candidates.push(file);
+      else if (kind.isDirectory()) candidates.push(...(await folderEntries(file)));
     } catch (error) {
-      throw invalid(file, `Cannot read extension path: ${String(error)}`);
+      failed(error, file, "Cannot read extension");
     }
-    if (kind.isFile() && isExtensionFile(entry.name)) candidates.push(file);
-    else if (kind.isDirectory()) candidates.push(...(await folderEntries(file)));
   }
   const seen = new Set<string>();
   const files: string[] = [];
@@ -93,8 +107,8 @@ export async function discoverExtensions(directory: string): Promise<string[]> {
         throw invalid(file, "Entry point must be a file");
       canonical = await realpath(file);
     } catch (error) {
-      if (error instanceof HpiError) throw error;
-      throw invalid(file, `Cannot read entry point: ${String(error)}`);
+      failed(error, file, "Cannot read entry point");
+      continue;
     }
     if (!seen.has(canonical)) {
       seen.add(canonical);

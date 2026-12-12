@@ -15,6 +15,8 @@ export type ErrorInfo = {
   message: string;
   details?: unknown;
 };
+/** A harness after `harnesses.reload`: its ID and the names of its installed extensions, in order. */
+export type HarnessReload = { id: string; extensions: string[] };
 export type HarnessInfo = HarnessSpec & {
   id: string;
   actual:
@@ -267,6 +269,12 @@ export interface Client {
     list(): Promise<HarnessInfo[]>;
     stop(ref: HarnessRef): Promise<HarnessInfo>;
     destroy(ref: HarnessRef): Promise<HarnessInfo>;
+    /**
+     * Loads a running harness's workspace again (config.json, SYSTEM.md, AGENTS.md, skills, local extensions) and
+     * installs it in place, without stopping its conversations; their next model request sees the change. The MCP
+     * servers stay connected. When anything fails to load, nothing changes and the error lists every failure.
+     */
+    reload(ref: HarnessRef): Promise<HarnessReload>;
   };
   conversations: {
     create(

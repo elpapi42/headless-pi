@@ -460,6 +460,21 @@ export async function run(
       `  hpi harness ${action}\n  hpi harness ${action} worker`,
     );
   }
+  examples(
+    harness
+      .command("reload")
+      .description(
+        "Load a running harness's workspace again (.hpi/config.json, SYSTEM.md, AGENTS.md, skills, extensions) without stopping its conversations. If anything fails to load, nothing changes.",
+      )
+      .argument("[harness]", "Harness ID or name (default: current directory)")
+      .action(async (ref: string | undefined) => {
+        const api = await connected();
+        const target = await resolveHarness(api, ref, "harness reload");
+        const result = await api.harnesses.reload(target);
+        await report(result, output.harnessReload(result));
+      }),
+    "  hpi harness reload\n  hpi harness reload worker",
+  );
 
   const conversation = group(
     "conversation",

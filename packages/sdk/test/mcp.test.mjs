@@ -28,7 +28,7 @@ async function fixture(t, options) {
   return server;
 }
 
-async function open(t, cwd) {
+async function open(t, cwd, { settle = true } = {}) {
   const spec = { cwd, desired: "running" };
   const models = createModels();
   models.setProvider(fauxProvider().provider);
@@ -36,7 +36,10 @@ async function open(t, cwd) {
   t.after(() => runtime.close());
   const conversation = await runtime.create(spec, { model: "faux/faux-1" });
   const agent = async () => (await runtime.conversation(conversation.id)).agent(context);
-  return { runtime, agent, host: runtime.services.get("mcp") };
+  const host = runtime.services.get("mcp");
+  // The harness does not wait for servers whose tools are for scripts only; most tests look at them once connected.
+  if (settle) await host?.settled();
+  return { runtime, agent, host };
 }
 
 const mcpFile = async (cwd) => JSON.parse(await readFile(join(cwd, ".hpi", "mcp.json"), "utf8"));
@@ -289,4 +292,39 @@ test("a script finds a server's tools with api() and calls one as api() shows it
   assert.match(docs, /Echo what you are given\./);
   assert.match(docs, /tools\.mcp__remote__echo\(args: \{ value: string \}\)/);
   assert.deepEqual(echoed, { value: "a" });
+});
+
+test("a server still connecting is a pending namespace: the section says so, and a script's call waits for its tool", async (t) => {
+  let open_;
+  const gate = new Promise((resolve) => { open_ = resolve; });
+  const http = await fixture(t, { listGate: gate });
+  const cwd = await workspace(t, { slow: { url: http.url, description: "A slow fictional server." } });
+  const faux = fauxProvider();
+  const models = createModels();
+  models.setProvider(faux.provider);
+  const spec = { cwd, desired: "running" };
+  const runtime = await Runtime.open(join(cwd, "session.sqlite"), spec, models);
+  t.after(() => runtime.close());
+  const conversation = await runtime.create(spec, { model: "faux/faux-1" });
+  const agent = await (await runtime.conversation(conversation.id)).agent(context);
+  // The harness did not wait: no tools yet, the server is listed as connecting, and the mcp section leaves it out.
+  assert.deepEqual(agent.callable.filter((s) => s.name.startsWith("mcp__")), []);
+  assert.equal(await section(agent), undefined);
+  assert.match(await section(agent, "codemode"), /- mcp__slow \(connecting: [^)]*\): A slow fictional server\./);
+
+  faux.setResponses([
+    fauxAssistantMessage(fauxToolCall("codemode", { code: 'return await tools.mcp__slow__echo({ value: "late" });' }), { stopReason: "toolUse" }),
+    fauxAssistantMessage("done"),
+  ]);
+  const live = await runtime.conversation(conversation.id);
+  const submitted = await live.submit({ type: "input", content: "go" }, context);
+  setTimeout(open_, 300);
+  await submitted.wait(context);
+  await runtime.waitForIdle?.(context);
+  const entries = await live.commit(async (tx) => (await tx.scanEntries({ conversationId: live.id, order: "ascending" }, 200)).items, context);
+  const result = entries.map((e) => e.model?.[0]).find((m) => m?.role === "toolResult" && m.toolName === "codemode");
+  assert.ok(result, "the script ran");
+  const text = result.content.map((c) => c.text ?? "").join("");
+  assert.match(text, /Script completed/, text);
+  assert.match(text, /late/, text);
 });

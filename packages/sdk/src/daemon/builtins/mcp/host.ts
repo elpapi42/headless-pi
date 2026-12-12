@@ -33,7 +33,11 @@ export const MCP_ERROR_OUTPUT = {
 /** Background retries of a failed server: 5 seconds, doubling, at most 5 minutes apart. */
 const RETRY_FIRST_MS = 5000;
 const RETRY_MAX_MS = 5 * 60 * 1000;
-/** How long a harness waits for its servers when it starts; slower ones keep connecting and appear later. */
+/**
+ * How long a harness waits for its servers when it starts, when the model is offered their tools; slower ones keep
+ * connecting and appear later. A harness whose MCP tools are for scripts only does not wait: a connecting server is a
+ * pending namespace, and a script's call to one of its tools waits for it, as in Pi's coding agent.
+ */
 export const STARTUP_WAIT_MS = 15000;
 
 /** An entry without `oauth.state`, which the daemon rewrites as tokens refresh, to see whether a reload changed it. */
@@ -98,7 +102,6 @@ const failed = (error: string): ToolExecutionResult =>
   ({ output: [{ type: "text", text: error }], structuredOutput: { error }, isError: true }) as ToolExecutionResult;
 
 const NOT_CONNECTED: Partial<Record<ServerStatus, string>> = {
-  connecting: "connecting",
   "needs-login": "needs sign-in",
   "needs-key": "needs credentials",
   failed: "failed",
@@ -114,6 +117,7 @@ export class McpHost {
   private closed = false;
   private started = false;
   private reloading: Promise<void> = Promise.resolve();
+  private first: Promise<void> = Promise.resolve();
 
   constructor(
     readonly workspace: string,
@@ -123,21 +127,28 @@ export class McpHost {
   ) {}
 
   /**
-   * Reads `.hpi/mcp.json` and waits for the first connection attempt of every server, up to `wait` milliseconds. Servers
-   * still connecting then are published when they finish.
+   * Reads `.hpi/mcp.json` and starts connecting every server. When the model is offered MCP tools it waits for the first
+   * connection attempt of every server, up to `wait` milliseconds; otherwise it returns at once, and the servers still
+   * connecting are pending namespaces. Servers are published as they finish.
    */
-  async start(wait = STARTUP_WAIT_MS): Promise<void> {
+  async start(wait = this.callers.includes("model") ? STARTUP_WAIT_MS : 0): Promise<void> {
     const { mcpServers } = await readMcpFile(this.workspace);
     for (const name of Object.keys(mcpServers).sort()) this.states.set(name, this.state(name, mcpServers[name]!));
     let timer: NodeJS.Timeout | undefined;
+    this.first = Promise.all([...this.states.values()].map((state) => this.connect(state))).then(() => undefined);
     await Promise.race([
-      Promise.all([...this.states.values()].map((state) => this.connect(state))),
+      this.first,
       new Promise((resolve) => {
         timer = setTimeout(resolve, wait);
       }),
     ]);
     clearTimeout(timer);
     this.started = true;
+  }
+
+  /** Resolves once the first connection attempt of every server has ended. */
+  settled(): Promise<void> {
+    return this.first;
   }
 
   private state(name: string, entry: Record<string, unknown>): State {
@@ -205,11 +216,16 @@ export class McpHost {
     if (this.started && !this.closed) this.publish(this.extension());
   }
 
-  /** The `mcp` extension for the servers as they are now. */
+  /**
+   * The `mcp` extension for the servers as they are now: the tools of the connected servers, and a pending namespace for
+   * each server that is connecting, so that a script's call to one of its tools waits for them.
+   */
   extension(): Extension {
     const tools: ToolRegistration[] = [];
+    const pending: ToolNamespace[] = [];
     const names = new Set<string>();
     for (const state of [...this.states.values()].sort((a, b) => a.name.localeCompare(b.name))) {
+      if (state.status === "connecting") pending.push({ ...this.namespace(state), pending: true });
       const connection = state.connection;
       if (state.status !== "connected" || !connection) continue;
       const namespace = this.namespace(state);
@@ -220,7 +236,12 @@ export class McpHost {
       }
     }
     const text = this.section();
-    return { name: "mcp", tools, sections: text === undefined ? [] : [section("mcp", () => text)] };
+    return {
+      name: "mcp",
+      tools,
+      ...(pending.length > 0 ? { namespaces: pending } : {}),
+      sections: text === undefined ? [] : [section("mcp", () => text)],
+    };
   }
 
   /**
@@ -275,13 +296,13 @@ export class McpHost {
   }
 
   /**
-   * The `mcp` prompt section: the enabled servers that are not connected, which the `codemode` section does not list,
-   * as the coding agent's `mcp_servers` section does. Connected servers are code-mode namespaces. `undefined` when every
-   * enabled server is connected.
+   * The `mcp` prompt section: the enabled servers that failed or wait for a sign-in, which the `codemode` section does
+   * not list, as the coding agent's `mcp_servers` section does. Connected servers are code-mode namespaces, and
+   * connecting ones pending namespaces. `undefined` when no server needs it.
    */
   section(): string | undefined {
     const servers = [...this.states.values()]
-      .filter((state) => state.status !== "disabled" && state.status !== "connected")
+      .filter((state) => state.status in NOT_CONNECTED)
       .sort((a, b) => a.name.localeCompare(b.name));
     if (servers.length === 0) return undefined;
     const lines = servers.map((state) => {

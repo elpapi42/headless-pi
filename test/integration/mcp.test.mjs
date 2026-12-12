@@ -185,9 +185,14 @@ test("hpi mcp adds, signs in, lists, reconnects, logs out and removes servers th
   assert.deepEqual(choosing.seen.prompts, ["select:open works without signing in, and also offers sign-in"]);
   await client.mcp.remove("mcp-test", "open");
 
-  // The harness, once it runs, picks up a server added with the CLI.
+  // The harness, once it runs, picks up a server added with the CLI. It starts without waiting for its servers, which
+  // are connecting at first.
   await client.harnesses.start("mcp-test");
-  const listed = await client.mcp.list("mcp-test");
+  let listed = await client.mcp.list("mcp-test");
+  for (let i = 0; i < 100 && listed.some((s) => s.status === "connecting"); i++) {
+    await new Promise((done) => setTimeout(done, 100));
+    listed = await client.mcp.list("mcp-test");
+  }
   assert.deepEqual(listed.map((s) => [s.name, s.status]), [["remote", "connected"], ["search", "connected"], ["tracker", "connected"]]);
   const { stdout } = await promisify(execFile)(process.execPath, [CLI, "--json", "mcp", "add", "local", "-h", "mcp-test", "--", process.execPath, STDIO],
     { env: process.env, timeout: 20000 });

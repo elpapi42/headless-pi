@@ -1,6 +1,6 @@
 {
   "name": "@elpapi42/headless-pi-cli",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "type": "module",
   "description": "Human-first CLI for Headless Pi with optional JSON output",
   "license": "MIT",
@@ -39,7 +39,7 @@
     "prepack": "npm run build"
   },
   "dependencies": {
-    "@elpapi42/headless-pi-sdk": "1.1.0",
+    "@elpapi42/headless-pi-sdk": "1.2.0",
     "@inquirer/prompts": "7.10.1",
     "commander": "15.1.0"
   }

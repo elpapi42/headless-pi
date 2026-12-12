@@ -3,7 +3,8 @@ import { createServer } from "node:http";
 
 export async function mcpServer({ instructions, description, oauth = false, registration = true, tokenError = false, clientCredentials = false,
   clientId = "fixture-client", clientSecret = "SECRET_CLIENT", tokenLifetime = 3600, tokenRedirect, tokenData, tokenDelay = 0, sessions = false,
-  cimd, iss = true, extraTools = [] } = {}) {
+  cimd, iss = true, extraTools = [], listGate } = {}) {
+  // With `listGate`, a promise, tools/list answers only once it resolves: a server that is slow to connect.
   // With `cimd`, a function that fetches a client ID URL, the server accepts Client ID Metadata Documents: it resolves
   // the client ID, checks that the document names itself and lists the redirect URI (on any port), and records it.
   const documents = [];
@@ -122,6 +123,7 @@ export async function mcpServer({ instructions, description, oauth = false, regi
       const reply = (result) => json(200, { jsonrpc: "2.0", id: message.id, result });
       if (message.method === "initialize") return reply({ protocolVersion: message.params.protocolVersion,
         capabilities: { tools: {} }, serverInfo: { name: "fixture", version: "1", ...(description ? { description } : {}) }, ...(instructions ? { instructions } : {}) });
+      if (message.method === "tools/list" && listGate) await listGate;
       if (message.method === "tools/list") return reply({ tools: [
         { name: "echo", description: "Echo a fictional value", inputSchema: { type: "object", properties: { value: { type: "string" } }, required: ["value"] },
           outputSchema: { type: "object", properties: { value: { type: "string" } }, required: ["value"] } },

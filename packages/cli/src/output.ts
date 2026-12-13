@@ -12,6 +12,7 @@ import type {
   HarnessReload,
   ModelInfo,
   SendReceipt,
+  Status,
 } from "@elpapi42/headless-pi-sdk";
 
 /** Agent and project text must not control the user's terminal. JSON keeps the original data. */
@@ -185,6 +186,18 @@ export function sent(
     ? ` Sign the harness in with: hpi auth login ${plain(shellArgument(provider))} -h ${plain(shellArgument(harness))}`
     : "";
   return `${identity} ended without an answer: ${plain(receipt.settlement.reason)}${said}.${hint}`;
+}
+/** A conversation's status in words: `idle`, or `idle, its last run ended without an answer: <reason> (<detail>)`. */
+function state(item: Status["conversations"][number]): string {
+  if (!item.failure) return item.state;
+  const detail = item.failure.detail && item.failure.detail !== item.failure.reason ? ` (${plain(item.failure.detail)})` : "";
+  return `${item.state}, its last run ended without an answer: ${plain(item.failure.reason)}${detail}`;
+}
+export function status(value: Status, harness: string, tree: boolean): string {
+  const [root, ...owned] = value.conversations;
+  if (!tree) return `Conversation ${root!.id} on harness ${plain(harness)}: ${state(root!)}`;
+  const head = `Conversation ${root!.id} and the conversations it owns, on harness ${plain(harness)}: ${value.state}`;
+  return [head, table(["CONVERSATION", "STATUS"], [root!, ...owned].map((item) => [item.id, state(item)]))].join("\n");
 }
 export function compacted(receipt: CompactReceipt): string {
   if (!receipt.outcome) return `Compaction task ${receipt.taskId} accepted.`;

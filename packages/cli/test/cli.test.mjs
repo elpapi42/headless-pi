@@ -62,7 +62,7 @@ test("help and version support JSON with either flag order and every command acc
     const result = await exec(process.execPath, [cli, ...args], { env });
     const help = JSON.parse(result.stdout);
     assert.equal(help.command, "hpi");
-    assert.equal(help.commands.length, 29);
+    assert.equal(help.commands.length, 30);
     assert.equal(result.stderr, "");
   }
   for (const args of [
@@ -87,6 +87,7 @@ test("help and version support JSON with either flag order and every command acc
     ["conversation", "list"],
     ["send"],
     ["watch"],
+    ["status"],
     ["compact"],
     ["abort"],
     ["auth", "login"],
@@ -145,6 +146,8 @@ test("invalid arguments fail before connecting and use the requested output mode
     ["harness", "start", "worker", "-H", "another"],
     ["conversation", "list", "worker", "-H", "another"],
     ["compact", "worker"],
+    ["status", "worker"],
+    ["status", "--wait", "soon"],
     ["abort", "worker", "1", "-c", "2"],
   ]) {
     for (const json of [false, true]) {
@@ -180,7 +183,7 @@ test("contextual command help explains targets and preserves harness-wide watch"
   for (const command of [
     ["harness", "start"], ["harness", "stop"], ["harness", "destroy"],
     ["conversation", "create"], ["conversation", "configure"], ["conversation", "list"],
-    ["send"], ["watch"], ["compact"], ["abort"],
+    ["send"], ["watch"], ["status"], ["compact"], ["abort"],
   ]) {
     const result = await exec(process.execPath, [cli, ...command, "--help", "--json"], { env });
     const help = JSON.parse(result.stdout);
@@ -191,10 +194,14 @@ test("contextual command help explains targets and preserves harness-wide watch"
     assert.ok(help.options.some((option) => option.flags === "--help"));
     assert.ok(!help.options.some((option) => option.flags === "-h, --help"));
     assert.equal(help.arguments.length, command[0] === "harness" || command[0] === "send" ? 1 : 0);
-    if (["send", "watch", "compact", "abort"].includes(command[0]))
+    if (["send", "watch", "status", "compact", "abort"].includes(command[0]))
       assert.ok(help.options.some((option) => option.flags === "-c, --conversation <id>"));
     if (command[0] === "conversation" && command[1] === "configure")
       assert.ok(help.options.some((option) => option.flags === "-c, --conversation <id>"));
+    if (command[0] === "status") {
+      assert.ok(help.options.some((option) => option.flags === "--tree"));
+      assert.ok(help.options.some((option) => option.flags === "--wait [idle|busy]"));
+    }
     if (command[0] === "watch") {
       assert.ok(help.options.some((option) => option.flags === "--tree"));
       assert.match(help.options.find((option) => option.flags.includes("--conversation")).description, /all conversations/);

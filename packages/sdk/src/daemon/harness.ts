@@ -31,7 +31,7 @@ import type {
 } from "../types.js";
 import { extensionSelection, idField, HpiError, textField } from "../protocol.js";
 import { Activities } from "./activities.js";
-import { ActivityCapture } from "./activity-capture.js";
+import { ActivityCapture, type StatusChange } from "./activity-capture.js";
 import { ActivityStore } from "./activity-store.js";
 import { type BuiltinSlot, load } from "./loader.js";
 
@@ -126,6 +126,8 @@ export class Runtime {
       readOnly?: boolean;
       history?: { store: ActivityStore; harnessId: string };
       activities?: Activities;
+      /** Told when a stored commit started or ended a run, or wrote a conversation. */
+      changed?: (change: StatusChange) => void;
       failed?: (error: unknown) => void;
     } = {},
   ): Promise<Runtime> {
@@ -209,6 +211,7 @@ export class Runtime {
         history.store,
         history.harnessId,
         (items) => options.activities?.publish(items),
+        (change) => options.changed?.(change),
       );
       await capture.recover();
       const native = await Harness.open(

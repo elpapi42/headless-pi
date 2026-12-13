@@ -113,6 +113,7 @@ All three operations share the bootstrap lock. Stop and restart reject unsupport
 | `conversations.list(ref, { limit?, cursor? }?)` | `{ items, next? }`, including stopped harnesses. Default page size 50, maximum 500. |
 | `send(ref, conversationId, message, options?)` | `{ submissionId, requestId, settlement? }`. |
 | `watch(ref, { conversationId?, tree?, from?, follow? }?)` | Acknowledged async iterable with `close()`. Tree mode requires a conversation ID. |
+| `status(ref, conversationId, { tree?, wait? }?)` | `{ state, conversations }`: whether the conversation is `busy` (it has a run) or `idle`. `tree` counts the conversations it owns too and lists each; `wait: "idle"` or `"busy"` answers once the status is that one. See [Status](#status). |
 | `compact(ref, conversationId, { instructions?, wait? }?)` | `{ taskId, outcome?, settlement? }`. |
 | `abort(ref, conversationId, { background? }?)` | Abort native work, optionally including background tasks. |
 | `auth.login(harness, provider, interaction, { account? }?)` | Native authentication for a harness, returning `{ provider, type }`. With `account`, the provider is `provider@account`. |
@@ -244,6 +245,27 @@ Entry-point paths are sorted and deduplicated by real path, including symlinks. 
 `harnesses.reload(ref)` (`hpi harness reload`) loads a running harness's workspace again: `config.json`, `SYSTEM.md`, `AGENTS.md`, skills, and the local extensions, whose own modules are imported anew (their `node_modules` stay loaded). If anything fails, nothing changes and the error (`invalid_extension` or `invalid_config`) lists every failure in `details.errors`. Otherwise the extensions are installed in place: an installed one keeps its place, a new one comes after the others, and one that is gone is uninstalled. The `mcp` built-in stays as it was, with its connections; its settings apply when the harness starts. Conversations keep running, and their next model request sees the change; a tool call already running finishes with its old code. Each reload leaves the replaced code in memory until the daemon restarts. Users place extensions in the folder and install their dependencies themselves. Headless Pi never downloads, clones, updates, or installs extension packages. Pi coding-agent factory exports require adaptation to Durable.
 
 Native package imports from within the project share the SDK's pinned runtime. External symlink targets use normal Node resolution and need their own dependencies; a reload imports anew only modules under `.hpi/extensions/`. All harnesses share the daemon process and its failure boundary.
+
+## Status
+
+`status(ref, conversationId)` answers whether a conversation is working:
+
+```ts
+await client.status("worker", 42);
+// { state: "idle", conversations: [{ id: 42, state: "idle" }] }
+
+await client.status("worker", 42, { tree: true });
+// { state: "busy", conversations: [{ id: 42, state: "idle" }, { id: 57, state: "busy" }] }
+
+await client.status("worker", 42, { tree: true, wait: "idle" }); // resolves when nothing in the tree runs
+```
+
+- **States.** A conversation is `busy` while a run is working on an input and `idle` otherwise. This is the state `send` acts on: a `send` with `whenBusy: "reject"` is refused exactly while the status is `busy`, apart from the moment in which a run starts or ends.
+- **`tree`.** Counts the conversations the conversation owns too, at any depth, as `watch` does with `tree`: work an extension runs in a conversation of its own, background work included. A fork that nothing owns is not part of it. `state` is `busy` when any of them is; `conversations` lists the conversation first, then the ones it owns in ID order, each with its own state. A conversation that joins the tree later counts from then on.
+- **`wait`.** `"idle"` or `"busy"`: the call resolves when the status is that one, at once when it already is. The daemon does not poll; it reads again only after a commit that starts or ends a run of one of those conversations, or creates a conversation. The wait ends with `harness_stopped` when the harness stops, and with the connection when the client closes.
+- **`failure`.** An idle conversation whose newest run ended without an answer carries `failure: { reason, detail? }`: `model_error`, `aborted`, `turn_limit` and the other reasons a settlement gives. The next run removes it.
+- **What `idle` says.** That nothing runs at that moment. A message, a schedule or an extension can start a run right after, and between a run and the background work it leaves behind there can be a moment with no run at all.
+- **Errors.** `conversation_not_found`, `harness_stopped` for a harness that is not running, and `invalid_request` for another `wait`.
 
 ## Built-in extensions
 

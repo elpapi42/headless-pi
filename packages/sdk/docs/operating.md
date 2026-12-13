@@ -24,6 +24,7 @@ A harness has many conversations; you are one of them. Commands that act on one 
 | `hpi conversation create --model <provider/model>` | Starts a new conversation and prints its ID. `--fork <id>` copies a conversation instead (`--at <entry>` from an earlier point); `--add-extension` and `--remove-extension` change the extensions it uses. |
 | `hpi send '<message>' -c <id>` | Gives a conversation a message. An idle one starts working; a busy one gets it when it finishes (`--when-busy steer` to give it at once). `--wait` waits until it settles, which can take long. |
 | `hpi watch -c <id> --from start --no-follow` | What a conversation did, then returns. Without `--no-follow` it waits for new activity and never returns. |
+| `hpi status -c <id>` | Says whether a conversation is working: `busy` or `idle`. `--tree` counts the conversations it owns too and lists each. `--wait` returns when it is idle, `--wait busy` when it starts working; either can take long. |
 | `hpi abort -c <id>` | Stops a conversation's current work. |
 | `hpi compact -c <id>` | Summarizes a conversation's older messages to shrink its context. |
 | `hpi conversation configure -c <id> --model <provider/model>` | Switches a conversation's model, from its next request. |

@@ -30,6 +30,7 @@ import type {
   ConversationConfiguration,
   ConversationOptions,
   ErrorInfo,
+  Status,
 } from "../types.js";
 import {
   accountProvider,
@@ -53,6 +54,21 @@ import { Reconciler } from "./reconciler.js";
 import { Store } from "./store.js";
 import { boundary, ZERO, type Position } from "./activity-store.js";
 import { visibility, visible, historyPage } from "./history.js";
+import type { StatusChange } from "./activity-capture.js";
+import { conversationStatus } from "./status.js";
+/** One `GET /v1/status` request that waits for a status. */
+type StatusWait = {
+  harness: string;
+  tree: boolean;
+  /** The conversations of the last answer read: a change to another one does not concern this wait. */
+  members: Set<number>;
+  /** The status is being read: any change may concern the answer, since its conversations are not known yet. */
+  reading: boolean;
+  /** A change arrived that the last answer read may not show. */
+  pending: boolean;
+  wake?: () => void;
+  error?: ErrorInfo;
+};
 /** One open `GET /v1/watch` stream. */
 type Watch = {
   harness: string;
@@ -176,6 +192,7 @@ export class Server {
   /** A restart or stop that this daemon accepted is under way. */
   private controlling = false;
   private readonly watches = new Set<Watch>();
+  private readonly waits = new Set<StatusWait>();
   private readonly prompts = new Map<string, Prompt>();
   private readonly logins = new Map<
     string,
@@ -200,6 +217,7 @@ export class Server {
       async (cwd) => (await this.registry(resolve(cwd))).models,
       (id) => this.broadcast(id),
       (id, error) => this.endStreams(id, error),
+      (id, change) => this.statusChanged(id, change),
     );
     // A sign-in or a wait may run for minutes; Node's default limit for receiving a request would cut it.
     this.http = createServer({ requestTimeout: 0 }, (req, res) => void this.serve(req, res));
@@ -423,6 +441,65 @@ export class Server {
   private endStreams(harness: string, error: ErrorInfo): void {
     for (const watch of this.watches)
       if (watch.harness === harness && (watch.follow || error.code !== "harness_stopped")) watch.stop?.(error);
+    for (const wait of this.waits)
+      if (wait.harness === harness) {
+        wait.error ??= error;
+        wait.wake?.();
+      }
+  }
+  /** Wakes the waits a stored commit concerns: a run of one of their conversations, or for a tree a new conversation. */
+  private statusChanged(harness: string, change: StatusChange): void {
+    for (const wait of this.waits)
+      if (
+        wait.harness === harness &&
+        (wait.reading || (wait.tree && change.created) || change.conversations.some((id) => wait.members.has(id)))
+      ) {
+        wait.pending = true;
+        wait.wake?.();
+      }
+  }
+  /**
+   * `GET /v1/status`: whether a conversation works, with `tree` also what it owns. With `wait`, the answer comes when
+   * the status is the given one. Nothing polls: a wait reads again only after a commit that concerns it.
+   */
+  private async status(a: Record<string, unknown>, signal: AbortSignal): Promise<Status> {
+    const harness = this.store.resolve(textField(a.ref, "harness", 4096));
+    const conversationId = idField(a.conversationId);
+    const tree = optionalBoolean(a.tree, "tree");
+    if (a.wait !== undefined && a.wait !== "idle" && a.wait !== "busy")
+      throw new HpiError("invalid_request", "wait must be idle or busy");
+    const read = () => {
+      // Only a running harness has a status: a stopped one answers harness_stopped, as send does.
+      this.reconciler.runtime(harness);
+      return this.reconciler.read(harness, (runtime) => conversationStatus(runtime.storage, conversationId, tree));
+    };
+    if (a.wait === undefined) return read();
+    const wait: StatusWait = { harness, tree, members: new Set([conversationId]), reading: false, pending: false };
+    const wake = () => wait.wake?.();
+    signal.addEventListener("abort", wake, { once: true });
+    // Registered before the first read, so no change between a read and the wait for the next one is lost.
+    this.waits.add(wait);
+    try {
+      for (;;) {
+        wait.pending = false;
+        wait.reading = true;
+        const status = await read().finally(() => {
+          wait.reading = false;
+        });
+        if (status.state === a.wait) return status;
+        wait.members = new Set(status.conversations.map((item) => item.id));
+        if (!wait.pending && !wait.error && !signal.aborted)
+          await new Promise<void>((done) => {
+            wait.wake = done;
+          });
+        wait.wake = undefined;
+        if (wait.error) throw new HpiError(wait.error.code, wait.error.message);
+        if (signal.aborted) throw new HpiError("cancelled", "The caller stopped waiting");
+      }
+    } finally {
+      signal.removeEventListener("abort", wake);
+      this.waits.delete(wait);
+    }
   }
   /** `GET /v1/watch`: activity as server-sent events, or one JSON page with `Accept: application/json`. */
   private async watch(
@@ -885,6 +962,8 @@ export class Server {
             optionalBoolean(a.wait, "wait"),
             call.signal,
           );
+      case "status":
+        return this.status(a, call.signal);
       case "abort":
         return this.reconciler
           .runtime(ref())

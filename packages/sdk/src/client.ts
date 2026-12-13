@@ -17,7 +17,7 @@ import type {
   ErrorInfo,
 } from "./types.js";
 /** Commands that change nothing: a failed request is safe to retry. */
-const READS = new Set<Command>(["health", "harness.list", "conversation.list", "auth.list", "models.list", "mcp.list", "watch"]);
+const READS = new Set<Command>(["health", "harness.list", "conversation.list", "auth.list", "models.list", "mcp.list", "watch", "status"]);
 /** Network errors raised before a request could reach the daemon. */
 const UNREACHED = new Set(["ECONNREFUSED", "ENOENT", "ENOTFOUND", "EAI_AGAIN", "EHOSTUNREACH", "ENETUNREACH"]);
 const QUEUE_HIGH = 256;
@@ -519,6 +519,8 @@ export class Connection implements Client {
     );
   readonly compact: Client["compact"] = (ref, conversationId, options = {}) =>
     this.rpc("compact", { ref, conversationId, ...options }, options.wait ? 0 : undefined);
+  readonly status: Client["status"] = (ref, conversationId, options = {}) =>
+    this.rpc("status", { ref, conversationId, ...options }, options.wait ? 0 : undefined);
   readonly abort: Client["abort"] = (ref, conversationId, options = {}) =>
     this.rpc("abort", { ref, conversationId, ...options }, 0);
   readonly watch: Client["watch"] = async (ref, options = {}) => {

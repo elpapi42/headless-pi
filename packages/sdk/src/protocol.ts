@@ -42,6 +42,7 @@ export const ROUTES = {
   "conversation.configure": post("/v1/conversation/configure", ["harness", "conversation"], ["extensions", "model"]),
   send: post("/v1/send", ["harness", "conversation"], ["message", "requestId", "whenBusy", "whenIdle", "wait"]),
   watch: get("/v1/watch", ["harness", "conversation", "tree", "from", "follow"]),
+  status: get("/v1/status", ["harness", "conversation", "tree", "wait"]),
   compact: post("/v1/compact", ["harness", "conversation"], ["instructions", "wait"]),
   abort: post("/v1/abort", ["harness", "conversation"], ["background"]),
   "models.list": get("/v1/models", ["harness", "provider"]),

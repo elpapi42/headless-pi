@@ -4,6 +4,7 @@ import type { HarnessOptions } from "@earendil-works/pi-durable";
 import type { DesiredState, ErrorInfo, HarnessInfo } from "../types.js";
 import { errorInfo, HpiError } from "../protocol.js";
 import { Activities } from "./activities.js";
+import type { StatusChange } from "./activity-capture.js";
 import { Runtime } from "./harness.js";
 import { Store } from "./store.js";
 type State = {
@@ -27,6 +28,8 @@ export class Reconciler {
     private readonly models: (cwd: string) => Promise<HarnessOptions["models"]>,
     private readonly emit: (id: string) => void,
     private readonly endStreams: (id: string, error: ErrorInfo) => void,
+    /** A stored commit of the harness started or ended a run, or wrote a conversation. */
+    private readonly changed: (id: string, change: StatusChange) => void = () => {},
   ) {
     this.timer = setInterval(() => {
       for (const { id, spec } of store.list()) {
@@ -138,6 +141,7 @@ export class Reconciler {
               await this.models(spec.cwd),
               {
                 activities,
+                changed: (change) => this.changed(id, change),
                 history: { store: this.store.history, harnessId: id },
                 failed: (error) => {
                   if (!runtime || state.runtime !== runtime) return;

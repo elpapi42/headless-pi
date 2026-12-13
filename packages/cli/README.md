@@ -51,6 +51,7 @@ hpi conversation configure [-h <harness>] [-c <conversation>] [--model <provider
 hpi conversation list [-h <harness>] [--limit <n>] [--cursor <token>]
 hpi send <message> [-h <harness>] [-c <conversation>] [--when-busy <follow-up|steer|reject>] [--when-idle <run|append|reject>] [--request-id <id>] [--wait]
 hpi watch [-h <harness>] [-c <conversation>] [--tree] [--from <now|start|cursor>] [--no-follow]
+hpi status [-h <harness>] [-c <conversation>] [--tree] [--wait [idle|busy]]
 hpi compact [-h <harness>] [-c <conversation>] [--instructions <text>] [--wait]
 hpi abort [-h <harness>] [-c <conversation>] [--background]
 hpi auth login <provider> [--account <name>] [-h <id|name>]
@@ -78,7 +79,7 @@ The current directory names a harness only for this machine's own daemon. With a
 
 `harness start`, `stop`, and `destroy` accept only a positional target, with no `-h` or `--harness` option. Start accepts a path, ID, or name; stop and destroy accept an ID or name. Explicit targets work from any directory and take priority over context. The CLI saves no current or last-used target.
 
-For `send`, `compact`, `abort`, and `conversation configure`, an omitted conversation selects the harness's only stored conversation. Zero or multiple conversations require an explicit action. `watch` infers only its harness and watches all conversations unless `-c` is supplied. `conversation create` and `list` do not require a conversation target. No operation other than `harness start` starts a harness, and no operation other than `conversation create` creates a conversation.
+For `send`, `status`, `compact`, `abort`, and `conversation configure`, an omitted conversation selects the harness's only stored conversation. Zero or multiple conversations require an explicit action. `watch` infers only its harness and watches all conversations unless `-c` is supplied. `conversation create` and `list` do not require a conversation target. No operation other than `harness start` starts a harness, and no operation other than `conversation create` creates a conversation.
 
 Missing and ambiguous context returns actionable errors. JSON errors use `harness_context_missing`, `harness_ambiguous`, `conversation_context_missing`, or `conversation_ambiguous`, with candidates and an explicit command example in `details`. Conversation ambiguity reports up to two IDs and `more: true` when another page exists. Human receipts identify the resolved targets. Harness listing, daemon commands, and authentication remain global.
 

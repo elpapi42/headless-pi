@@ -760,6 +760,34 @@ export async function run(
     "  hpi compact --wait\n  hpi compact -h worker -c 2 --instructions 'Keep the key decisions' --wait\n  hpi compact -h worker -c 2 --wait",
   );
   examples(
+    conversationTarget(program.command("status"))
+      .description(
+        "Tell whether a conversation is working: busy while it has a run, idle otherwise.",
+      )
+      .usage("[options]")
+      .option(
+        "--tree",
+        "Count the conversations it owns too, at any depth, background work included, and list each",
+      )
+      .option(
+        "--wait [idle|busy]",
+        "Answer when the status is this one (default: idle); at once when it already is",
+      )
+      .action(
+        async (options: TargetOptions & { tree?: boolean; wait?: string | true }) => {
+          const wait = options.wait === true ? "idle" : options.wait;
+          if (wait !== undefined && wait !== "idle" && wait !== "busy")
+            throw new HpiError("invalid_argument", "--wait takes idle or busy");
+          const api = await connected();
+          const ref = await resolveHarness(api, options.harness, "status");
+          const id = await resolveConversation(api, ref, options.conversation, "status");
+          const result = await api.status(ref, id, { tree: options.tree, wait });
+          await report(result, output.status(result, ref, options.tree === true));
+        },
+      ),
+    "  hpi status\n  hpi status -h worker -c 2\n  hpi status -h worker -c 2 --tree\n  hpi status -h worker -c 2 --wait\n  hpi status -h worker -c 2 --tree --wait busy --json",
+  );
+  examples(
     conversationTarget(program.command("abort"))
       .description(
         "Abort conversation work and wait for the native abort to complete.",

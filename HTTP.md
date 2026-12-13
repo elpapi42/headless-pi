@@ -69,6 +69,7 @@ Each route is a CLI command: `hpi harness stop` is `POST /v1/harness/stop`. Comm
 | `hpi conversation configure` | `POST /v1/conversation/configure` | `harness`, `conversation` | `{ model?, extensions? }` |
 | `hpi send` | `POST /v1/send` | `harness`, `conversation` | `{ message, requestId?, whenBusy?, whenIdle?, wait? }` |
 | `hpi watch` | `GET /v1/watch` | `harness`, `conversation?`, `tree?`, `from?`, `follow?` | |
+| `hpi status` | `GET /v1/status` | `harness`, `conversation`, `tree?`, `wait?` | |
 | `hpi compact` | `POST /v1/compact` | `harness`, `conversation` | `{ instructions?, wait? }` |
 | `hpi abort` | `POST /v1/abort` | `harness`, `conversation` | `{ background? }` |
 | `hpi models` | `GET /v1/models` | `harness`, `provider?` | |
@@ -89,7 +90,8 @@ Each route is a CLI command: `hpi harness stop` is `POST /v1/harness/stop`. Comm
 - The models, provider sign-ins and MCP servers of a harness are kept in its directory (`.hpi/auth.json`, `.hpi/mcp.json`) and addressed as the harness is: `harness` names a registered harness, running or stopped. No route takes a directory, so a client on another machine needs no path of the daemon's machine.
 - `send` without `requestId` gets a fresh one: the message is accepted, but a retry cannot be told apart from a new message. Send the same `requestId` again after a lost answer, and the daemon returns the first submission.
 - `wait: true` holds the request open until the work settles. Closing the connection stops the wait, never the work.
-- Query values: `conversation` and `limit` are positive integers, `tree` and `follow` are `true` or `false`.
+- `status` answers `{ state, conversations }`: `state` is `busy` or `idle`, and `conversations` lists the conversation, then with `tree=true` the conversations it owns. With `wait=idle` or `wait=busy` the request stays open until the status is that one, and answers at once when it already is. Closing the connection ends the wait. A harness that is not running answers `harness_stopped`, also to a wait that is open when it stops.
+- Query values: `conversation` and `limit` are positive integers, `tree` and `follow` are `true` or `false`, `wait` is `idle` or `busy`.
 - Results are the SDK's result objects. See the [SDK reference](packages/sdk/README.md).
 
 ## Daemon control

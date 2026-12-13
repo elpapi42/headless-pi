@@ -166,6 +166,26 @@ export type WatchOptions = {
   from?: string;
   follow?: boolean;
 };
+/** A conversation is `busy` while a run is working on an input, and `idle` otherwise. */
+export type ConversationState = "busy" | "idle";
+export type StatusOptions = {
+  /** Include the conversations the conversation owns, at any depth: the tree `watch` shows with `tree`. */
+  tree?: boolean;
+  /** Answer when the status is this one; at once when it already is. Without it, answer with the status now. */
+  wait?: ConversationState;
+};
+export type ConversationStatus = {
+  id: number;
+  state: ConversationState;
+  /** Why the newest run ended without an answer, when it did and no run started since. Only while idle. */
+  failure?: { reason: string; detail?: string };
+};
+export type Status = {
+  /** `busy` when any listed conversation is busy. */
+  state: ConversationState;
+  /** The conversation, then with `tree` the conversations it owns, in ID order. */
+  conversations: ConversationStatus[];
+};
 export interface ActivitySubscription extends AsyncIterable<Activity> {
   close(): Promise<void>;
 }
@@ -301,6 +321,12 @@ export interface Client {
     options?: SendOptions,
   ): Promise<SendReceipt>;
   watch(ref: HarnessRef, options?: WatchOptions): Promise<ActivitySubscription>;
+  /**
+   * Whether a conversation is working: `busy` while it has a run, `idle` otherwise. `tree` counts the conversations
+   * it owns too, background work included, and lists each. `wait` answers once the status is the given one. `idle`
+   * says that nothing runs at that moment: a new message or a schedule can start a run right after.
+   */
+  status(ref: HarnessRef, conversationId: number, options?: StatusOptions): Promise<Status>;
   compact(
     ref: HarnessRef,
     conversationId: number,

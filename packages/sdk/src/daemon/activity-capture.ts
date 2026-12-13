@@ -23,6 +23,11 @@ function references(entry: EntryRecord): CapturedItem[] {
     value: { conversationId: entry.conversationId, entryId: entry.id },
   }));
 }
+/**
+ * What a stored commit changed about which conversations work: those whose run started or ended, and whether a
+ * conversation was written, which can add one to an ownership tree.
+ */
+export type StatusChange = { conversations: number[]; created: boolean };
 /** Public Storage adapter. Supplemental payloads share the source's SQLite transaction before LMDB indexing. */
 export class ActivityCapture {
   constructor(
@@ -30,6 +35,8 @@ export class ActivityCapture {
     readonly store: ActivityStore,
     readonly harness: string,
     private publish: (items: ActivityData[]) => void = () => {},
+    /** Called after a commit that started or ended a run, or wrote a conversation, is stored. */
+    private changed: (change: StatusChange) => void = () => {},
   ) {}
   private async retire(id: DocumentId): Promise<void> {
     const result = await this.raw.commit(
@@ -109,6 +116,7 @@ export class ActivityCapture {
   }
   private async extras(
     writes: readonly StorageWrite[],
+    status: StatusChange,
   ): Promise<CapturedItem[]> {
     const items: CapturedItem[] = [];
     const tasks = new Map(
@@ -118,6 +126,14 @@ export class ActivityCapture {
       tasks.get(id) ?? (await this.raw.task(id, context));
     const results = new Set<number>();
     for (const write of writes) {
+      if (write.type === "conversation") status.created = true;
+      // A copied live document is not read here; its conversation is checked again.
+      if (
+        write.type === "document.copy" &&
+        write.record.kind === "pi.live" &&
+        write.record.scope.kind === "conversation"
+      )
+        status.conversations.push(write.record.scope.conversationId);
       if (write.type !== "document.create" && write.type !== "document.change")
         continue;
       const previous =
@@ -136,6 +152,9 @@ export class ActivityCapture {
           ? write.content.value
           : apply(structuredClone(previous?.value), write.content.ops);
       if (record.kind === "pi.live" && record.scope.kind === "conversation") {
+        // A conversation is busy exactly while its live document has a run.
+        if (Boolean(value.run) !== Boolean(previous?.value.run))
+          status.conversations.push(record.scope.conversationId);
         for (const [offset, key] of [
           "runFailure",
           "compactionFailure",
@@ -248,7 +267,8 @@ export class ActivityCapture {
       try {
         // Keep each ordinary batch atomic. Reading the previous stored state avoids shadow-state divergence on refusal.
         for (const writes of batches) {
-          const extras = await this.extras(writes);
+          const status: StatusChange = { conversations: [], created: false };
+          const extras = await this.extras(writes, status);
           const outbox = extras.length
             ? await this.raw.mintId<DocumentId>()
             : undefined;
@@ -308,6 +328,7 @@ export class ActivityCapture {
             ...extras,
           ].sort((a, b) => a.recordId - b.recordId || a.offset - b.offset);
           this.publish(ordered.map((item) => item.value as ActivityData));
+          if (status.created || status.conversations.length) this.changed(status);
         }
         return { kind: "stored", stored: receipts.length };
       } finally {

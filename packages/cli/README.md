@@ -45,9 +45,9 @@ hpi harness list
 hpi harness stop [harness]
 hpi harness destroy [harness]
 hpi harness reload [harness]
-hpi conversation create [-h <harness>] --model <provider/model> [--request-id <id>] [--add-extension <name>] [--remove-extension <name>]
-hpi conversation create [-h <harness>] --fork <conversation> [--at <entry>] [--model <provider/model>] [--add-extension <name>] [--remove-extension <name>]
-hpi conversation configure [-h <harness>] [-c <conversation>] [--model <provider/model>] [--add-extension <name>] [--remove-extension <name>] [--inherit-extensions]
+hpi conversation create [-h <harness>] --model <provider/model> [--thinking <level>] [--request-id <id>] [--add-extension <name>] [--remove-extension <name>]
+hpi conversation create [-h <harness>] --fork <conversation> [--at <entry>] [--model <provider/model>] [--thinking <level>] [--add-extension <name>] [--remove-extension <name>]
+hpi conversation configure [-h <harness>] [-c <conversation>] [--model <provider/model>] [--thinking <level>] [--add-extension <name>] [--remove-extension <name>] [--inherit-extensions]
 hpi conversation list [-h <harness>] [--limit <n>] [--cursor <token>]
 hpi send <message> [-h <harness>] [-c <conversation>] [--when-busy <follow-up|steer|reject>] [--when-idle <run|append|reject>] [--request-id <id>] [--wait]
 hpi watch [-h <harness>] [-c <conversation>] [--tree] [--from <now|start|cursor>] [--no-follow]
@@ -122,6 +122,7 @@ hpi conversation create -h worker --model provider/model --add-extension interac
 hpi conversation configure -h worker -c 2 --add-extension interactions --remove-extension skills
 hpi conversation configure -h worker -c 2 --inherit-extensions
 hpi conversation configure -h worker -c 2 --model anthropic/claude-opus-5-5
+hpi conversation configure -h worker -c 2 --thinking high
 ```
 
 The named extensions must be installed. Additions append, duplicates disappear, and removal wins if a name appears in both lists. Unknown names fail without applying changes. There is no `--extensions` exact-list option.

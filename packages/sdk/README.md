@@ -107,9 +107,9 @@ All three operations share the bootstrap lock. Stop and restart reject unsupport
 | `harnesses.list()` | All declared harnesses, observed states, and errors. |
 | `harnesses.stop(ref)` | Persist stopped intent, close runtime, preserve data. |
 | `harnesses.destroy(ref)` | Persist absent intent, delete managed data, unregister after cleanup. |
-| `conversations.create(ref, { model, extensions?, requestId? })` | New conversation with `provider/model` and optional add/remove policy. The model must be one the daemon knows (`models.list`), or creation fails with `invalid_model`. |
-| `conversations.create(ref, { fork, at?, model?, extensions?, requestId? })` | Native fork, latest entry by default. Inherits model and extension policy unless overridden. |
-| `conversations.configure(ref, conversationId, { extensions?, model? })` | Replace the extension policy, or clear it with `null`; switch the model in place. Returns the conversation summary. |
+| `conversations.create(ref, { model, thinkingLevel?, extensions?, requestId? })` | New conversation with `provider/model` and optional add/remove policy. The model must be one the daemon knows (`models.list`), or creation fails with `invalid_model`. |
+| `conversations.create(ref, { fork, at?, model?, thinkingLevel?, extensions?, requestId? })` | Native fork, latest entry by default. Inherits model, thinking level and extension policy unless overridden. |
+| `conversations.configure(ref, conversationId, { extensions?, model?, thinkingLevel? })` | Replace the extension policy, or clear it with `null`; switch the model or the thinking level in place. Returns the conversation summary. |
 | `conversations.list(ref, { limit?, cursor? }?)` | `{ items, next? }`, including stopped harnesses. Default page size 50, maximum 500. |
 | `send(ref, conversationId, message, options?)` | `{ submissionId, requestId, settlement? }`. |
 | `watch(ref, { conversationId?, tree?, from?, follow? }?)` | Acknowledged async iterable with `close()`. Tree mode requires a conversation ID. |
@@ -351,6 +351,21 @@ await client.conversations.configure("worker", conversation.id, {
 ```ts
 await client.conversations.configure("worker", conversation.id, { model: "anthropic/claude-opus-5-5" });
 ```
+
+### Thinking level
+
+`thinkingLevel` on `conversations.create()` and `conversations.configure()` sets how much the model thinks before it answers: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` (exported as `THINKING_LEVELS`). The conversation summary carries it as `thinkingLevel` once it is set.
+
+```ts
+const conversation = await client.conversations.create("worker", { model: "openai/gpt-6-luna", thinkingLevel: "high" });
+await client.conversations.configure("worker", conversation.id, { thinkingLevel: "low" });
+```
+
+- It applies from the conversation's next model request, also within a run in progress. A model change leaves it as it is.
+- A fork keeps the level its parent had at the fork point, unless the fork names its own.
+- A model that lacks the level uses the next higher one it has, or else the next lower.
+- A conversation with no level is at Pi's default, `off`. A model that cannot turn thinking off then thinks as its provider's API decides, and providers differ: one may think a lot, another almost not at all. Set a level when it matters.
+- An unknown level fails with `invalid_thinking_level`. With `requestId`, the level is part of the creation request: the same ID with another level fails with `request_id_conflict`.
 
 These examples require the named extensions to be installed. Creation with no policy inherits defaults. A fork instead inherits its parent's policy at the fork point, unless given a replacement. Configuration with an omitted `extensions` field preserves the current policy. An empty object selects unmodified defaults.
 

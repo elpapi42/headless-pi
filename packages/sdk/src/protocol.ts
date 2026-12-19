@@ -1,4 +1,5 @@
-import type { ErrorInfo, ExtensionSelection } from "./types.js";
+import { THINKING_LEVELS } from "./types.js";
+import type { ErrorInfo, ExtensionSelection, ThinkingLevel } from "./types.js";
 /** The daemon's default listen address. Clients on the same machine find the address in the runtime directory. */
 export const DEFAULT_LISTEN = "127.0.0.1:24744";
 /** The largest request body the daemon reads. A message is at most 1 MB. */
@@ -38,8 +39,8 @@ export const ROUTES = {
   "harness.destroy": post("/v1/harness/destroy", ["harness"]),
   "harness.reload": post("/v1/harness/reload", ["harness"]),
   "conversation.list": get("/v1/conversation/list", ["harness", "limit", "cursor"]),
-  "conversation.create": post("/v1/conversation/create", ["harness"], ["model", "fork", "at", "extensions", "requestId"]),
-  "conversation.configure": post("/v1/conversation/configure", ["harness", "conversation"], ["extensions", "model"]),
+  "conversation.create": post("/v1/conversation/create", ["harness"], ["model", "thinkingLevel", "fork", "at", "extensions", "requestId"]),
+  "conversation.configure": post("/v1/conversation/configure", ["harness", "conversation"], ["extensions", "model", "thinkingLevel"]),
   send: post("/v1/send", ["harness", "conversation"], ["message", "requestId", "whenBusy", "whenIdle", "wait"]),
   watch: get("/v1/watch", ["harness", "conversation", "tree", "from", "follow"]),
   status: get("/v1/status", ["harness", "conversation", "tree", "wait"]),
@@ -147,6 +148,14 @@ export function textField(value: unknown, name: string, max = 65536): string {
   )
     throw new HpiError("invalid_request", `Invalid ${name}`);
   return value;
+}
+export function thinkingLevelField(value: unknown): ThinkingLevel {
+  if (!(THINKING_LEVELS as readonly unknown[]).includes(value))
+    throw new HpiError(
+      "invalid_thinking_level",
+      `Unknown thinking level ${JSON.stringify(value)}. Use one of: ${THINKING_LEVELS.join(", ")}.`,
+    );
+  return value as ThinkingLevel;
 }
 export function idField(value: unknown, name = "conversationId"): number {
   if (!Number.isSafeInteger(value) || (value as number) < 1)

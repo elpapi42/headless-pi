@@ -65,8 +65,8 @@ Each route is a CLI command: `hpi harness stop` is `POST /v1/harness/stop`. Comm
 | `hpi harness destroy` | `POST /v1/harness/destroy` | `harness` | |
 | `hpi harness reload` | `POST /v1/harness/reload` | `harness` | |
 | `hpi conversation list` | `GET /v1/conversation/list` | `harness`, `limit?`, `cursor?` | |
-| `hpi conversation create` | `POST /v1/conversation/create` | `harness` | `{ model }` or `{ fork, at?, model? }`, plus `extensions?`, `requestId?` |
-| `hpi conversation configure` | `POST /v1/conversation/configure` | `harness`, `conversation` | `{ model?, extensions? }` |
+| `hpi conversation create` | `POST /v1/conversation/create` | `harness` | `{ model }` or `{ fork, at?, model? }`, plus `thinkingLevel?`, `extensions?`, `requestId?` |
+| `hpi conversation configure` | `POST /v1/conversation/configure` | `harness`, `conversation` | `{ model?, thinkingLevel?, extensions? }` |
 | `hpi send` | `POST /v1/send` | `harness`, `conversation` | `{ message, requestId?, whenBusy?, whenIdle?, wait? }` |
 | `hpi watch` | `GET /v1/watch` | `harness`, `conversation?`, `tree?`, `from?`, `follow?` | |
 | `hpi status` | `GET /v1/status` | `harness`, `conversation`, `tree?`, `wait?` | |

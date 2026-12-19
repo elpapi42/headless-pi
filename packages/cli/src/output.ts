@@ -88,6 +88,7 @@ export function conversations(page: ConversationPage, ref: string): string {
   const rows = page.items.map((item) => [
     item.id,
     item.model ?? "-",
+    item.thinkingLevel ?? "-",
     item.parent
       ? `${item.parent.conversationId} at entry ${item.parent.at}`
       : "-",
@@ -96,7 +97,7 @@ export function conversations(page: ConversationPage, ref: string): string {
       : "-",
   ]);
   const body = rows.length
-    ? table(["ID", "MODEL", "FORKED FROM", "OWNED BY"], rows)
+    ? table(["ID", "MODEL", "THINKING", "FORKED FROM", "OWNED BY"], rows)
     : "No conversations. Create one with --model <provider/model>.";
   return (
     body +

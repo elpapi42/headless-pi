@@ -20,6 +20,7 @@ import {
   ROUTES,
   statusFor,
   textField,
+  thinkingLevelField,
 } from "../protocol.js";
 import type { Command, Route } from "../protocol.js";
 import { atomicWrite, discoveryFile, listenUrl, parseListen, prepareRuntimeDirectory } from "../paths.js";
@@ -920,6 +921,7 @@ export class Server {
         return this.reconciler.runtime(id).create(this.store.get(id)!, {
           ...options,
           extensions: a.extensions as ConversationOptions["extensions"],
+          ...(a.thinkingLevel === undefined ? {} : { thinkingLevel: thinkingLevelField(a.thinkingLevel) }),
           ...(a.requestId === undefined ? {} : { requestId: textField(a.requestId, "requestId", 256) }),
         });
       }
@@ -929,6 +931,7 @@ export class Server {
           {
             extensions: a.extensions as ConversationConfiguration["extensions"],
             ...(a.model === undefined ? {} : { model: textField(a.model, "model", 1024) }),
+            ...(a.thinkingLevel === undefined ? {} : { thinkingLevel: thinkingLevelField(a.thinkingLevel) }),
           },
         );
       case "send": {

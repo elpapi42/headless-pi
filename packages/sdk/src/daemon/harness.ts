@@ -306,6 +306,7 @@ export class Runtime {
       ...(agent?.model
         ? { model: `${agent.model.provider}/${agent.model.modelId}` }
         : {}),
+      ...(agent?.thinkingLevel === undefined ? {} : { thinkingLevel: agent.thinkingLevel }),
       ...(record.parent
         ? {
             parent: {
@@ -348,8 +349,10 @@ export class Runtime {
   private async createOnce(spec: HarnessSpec, options: ConversationOptions): Promise<ConversationSummary> {
     const policy = options.extensions === undefined ? undefined : extensionSelection(options.extensions);
     if (policy === null) throw new HpiError("invalid_request", "Creation extensions must be an add/remove object");
+    // A level is part of the fingerprint only when given, so receipts from before the option still match.
     const fingerprint = JSON.stringify({ model: options.model ?? null, fork: options.fork ?? null,
-      at: options.at ?? null, extensions: policy === undefined ? null : { add: policy.add ?? [], remove: policy.remove ?? [] } });
+      at: options.at ?? null, extensions: policy === undefined ? null : { add: policy.add ?? [], remove: policy.remove ?? [] },
+      ...(options.thinkingLevel === undefined ? {} : { thinkingLevel: options.thinkingLevel }) });
     const key = options.requestId === undefined ? undefined : createHash("sha256")
       .update(textField(options.requestId, "requestId", 256)).digest("hex");
     if (key) {
@@ -368,9 +371,11 @@ export class Runtime {
     } : undefined;
     const model = options.model ? this.knownModel(options.model) : undefined;
     const extensions = this.extensionChange(options.extensions);
+    const thinkingLevel = options.thinkingLevel;
     const agent = {
       cwd: spec.cwd,
       ...(model ? { model } : {}),
+      ...(thinkingLevel === undefined ? {} : { thinkingLevel }),
       ...(extensions === undefined ? {} : { extensions }),
     };
     let created: Conversation;
@@ -393,6 +398,7 @@ export class Runtime {
           ownership: { kind: "ownerless" },
           agent: {
             ...(model ? { model } : {}),
+            ...(thinkingLevel === undefined ? {} : { thinkingLevel }),
             ...(extensions === undefined ? {} : { extensions }),
           },
           init,
@@ -434,7 +440,14 @@ export class Runtime {
   ): Promise<ConversationSummary> {
     const model = options.model === undefined ? undefined : this.knownModel(options.model);
     const extensions = this.extensionChange(options.extensions);
-    await (await this.conversation(id)).configure({ extensions, ...(model ? { model } : {}) }, context);
+    await (await this.conversation(id)).configure(
+      {
+        extensions,
+        ...(model ? { model } : {}),
+        ...(options.thinkingLevel === undefined ? {} : { thinkingLevel: options.thinkingLevel }),
+      },
+      context,
+    );
     return this.summary(id as ConversationId);
   }
   /** A model reference that names a chat model the daemon knows, so a typo fails here and not at the next run. */

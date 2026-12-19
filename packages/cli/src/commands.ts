@@ -6,7 +6,7 @@ import {
   InvalidArgumentError,
   Option,
 } from "commander";
-import { connect, startDaemon, stopDaemon, restartDaemon, daemonToken, HpiError } from "@elpapi42/headless-pi-sdk";
+import { connect, startDaemon, stopDaemon, restartDaemon, daemonToken, HpiError, THINKING_LEVELS } from "@elpapi42/headless-pi-sdk";
 import type {
   Client,
   ConversationOptions,
@@ -14,6 +14,7 @@ import type {
   ExtensionSelection,
   ErrorInfo,
   SendOptions,
+  ThinkingLevel,
 } from "@elpapi42/headless-pi-sdk";
 import { interactive, login } from "./auth.js";
 import * as output from "./output.js";
@@ -41,6 +42,11 @@ function model(value: string): string {
       "Expected provider/model, for example openai/gpt-6-luna.",
     );
   return value;
+}
+function thinking(value: string): ThinkingLevel {
+  if (!(THINKING_LEVELS as readonly string[]).includes(value))
+    throw new InvalidArgumentError(`Expected one of: ${THINKING_LEVELS.join(", ")}.`);
+  return value as ThinkingLevel;
 }
 function harnessTarget(command: Command): Command {
   return command.addOption(
@@ -492,6 +498,11 @@ export async function run(
         model,
       )
       .option(
+        "--thinking <level>",
+        `How much the model thinks: ${THINKING_LEVELS.join(", ")} (default: none set; a fork keeps its parent's)`,
+        thinking,
+      )
+      .option(
         "--fork <conversation>",
         "Conversation to fork (default fork point: latest committed entry)",
         positive,
@@ -505,6 +516,7 @@ export async function run(
         async (
           options: TargetOptions & ExtensionOptions & {
             model?: string;
+            thinking?: ThinkingLevel;
             fork?: number;
             at?: number;
             requestId?: string;
@@ -523,6 +535,7 @@ export async function run(
               : { fork: options.fork, at: options.at, model: options.model };
           creation.extensions = extensionEdits(options);
           creation.requestId = options.requestId;
+          if (options.thinking !== undefined) creation.thinkingLevel = options.thinking;
           const api = await connected();
           const target = await resolveHarness(
             api,
@@ -532,7 +545,7 @@ export async function run(
           const item = await api.conversations.create(target, creation);
           await report(
             item,
-            `Conversation ${item.id} created on harness ${output.plain(target)}.\nModel: ${output.plain(item.model ?? "not configured")}${item.parent ? `\nForked from conversation ${item.parent.conversationId} at entry ${item.parent.at}.` : ""}\nSend a message: hpi send 'Your message' -h ${output.plain(output.shellArgument(target))} -c ${item.id}`,
+            `Conversation ${item.id} created on harness ${output.plain(target)}.\nModel: ${output.plain(item.model ?? "not configured")}${item.thinkingLevel ? `\nThinking: ${item.thinkingLevel}` : ""}${item.parent ? `\nForked from conversation ${item.parent.conversationId} at entry ${item.parent.at}.` : ""}\nSend a message: hpi send 'Your message' -h ${output.plain(output.shellArgument(target))} -c ${item.id}`,
           );
         },
       ),
@@ -541,16 +554,17 @@ export async function run(
   examples(
     extensionOptions(conversationTarget(conversation.command("configure")))
       .description(
-        "Change a conversation's model, replace its extension policy, or both. History and id stay; a new model applies at the next model request, also in a run in progress. With no flags, change nothing.",
+        "Change a conversation's model, its thinking level, its extension policy, or several of them. History and id stay; a new model or level applies at the next model request, also in a run in progress. With no flags, change nothing.",
       )
       .option("--model <provider/model>", "Switch the conversation to this model (see hpi models)")
+      .option("--thinking <level>", `Set how much the model thinks: ${THINKING_LEVELS.join(", ")}`, thinking)
       .addOption(
         new Option(
           "--inherit-extensions",
           "Clear the conversation policy and inherit harness defaults",
         ).conflicts(["addExtension", "removeExtension"]),
       )
-      .action(async (options: TargetOptions & ExtensionOptions & { model?: string }) => {
+      .action(async (options: TargetOptions & ExtensionOptions & { model?: string; thinking?: ThinkingLevel }) => {
         const api = await connected();
         const ref = await resolveHarness(
           api, options.harness, "conversation configure",
@@ -562,6 +576,7 @@ export async function run(
         const item = await api.conversations.configure(ref, id, {
           extensions,
           ...(options.model === undefined ? {} : { model: options.model }),
+          ...(options.thinking === undefined ? {} : { thinkingLevel: options.thinking }),
         });
         const added = extensions?.add?.map(output.plain).join(", ");
         const removed = extensions?.remove?.map(output.plain).join(", ");
@@ -572,10 +587,10 @@ export async function run(
             : `Extensions: harness defaults${added ? ` + ${added}` : ""}${removed ? ` - ${removed}` : ""}.`;
         await report(
           item,
-          `Conversation ${id} configured on harness ${output.plain(ref)}.\nModel: ${output.plain(item.model ?? "not configured")}${options.model === undefined ? " (unchanged)" : ""}.\n${detail}`,
+          `Conversation ${id} configured on harness ${output.plain(ref)}.\nModel: ${output.plain(item.model ?? "not configured")}${options.model === undefined ? " (unchanged)" : ""}.\nThinking: ${item.thinkingLevel ?? "not set"}${options.thinking === undefined ? " (unchanged)" : ""}.\n${detail}`,
         );
       }),
-    "  hpi conversation configure -c 2 --model anthropic/claude-opus-5-5\n  hpi conversation configure --add-extension interactions\n  hpi conversation configure -h worker -c 2 --add-extension interactions --remove-extension skills\n  hpi conversation configure -h worker -c 2 --inherit-extensions",
+    "  hpi conversation configure -c 2 --model anthropic/claude-opus-5-5\n  hpi conversation configure -c 2 --thinking high\n  hpi conversation configure --add-extension interactions\n  hpi conversation configure -h worker -c 2 --add-extension interactions --remove-extension skills\n  hpi conversation configure -h worker -c 2 --inherit-extensions",
   );
   examples(
     harnessTarget(conversation.command("list"))

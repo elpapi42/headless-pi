@@ -29,9 +29,14 @@ export type HarnessInfo = HarnessSpec & {
     | "absent";
   error?: ErrorInfo;
 };
+/** How much a model thinks before it answers, from none to the most a model has. */
+export const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
+export type ThinkingLevel = (typeof THINKING_LEVELS)[number];
 export type ConversationSummary = {
   id: number;
   model?: string;
+  /** Present once a level was set on the conversation or on the one it was forked from. */
+  thinkingLevel?: ThinkingLevel;
   parent?: {
     conversationId: number;
     at: number;
@@ -60,12 +65,23 @@ export type ConversationConfiguration = {
    * it applies at the next model request, also within a run in progress. Forks and children created afterwards inherit it.
    */
   model?: string;
+  /**
+   * Sets how much the model thinks, from the next model request on. Forks and children created afterwards inherit it.
+   * A model that lacks the level uses the nearest one it has.
+   */
+  thinkingLevel?: ThinkingLevel;
 };
 export type ConversationOptions = {
   /** Reuse with identical options after uncertain creation. Scoped to this harness. */
   requestId?: string;
   /** Omission inherits defaults on creation, or the parent's policy when forking. */
   extensions?: ExtensionSelection;
+  /**
+   * How much the model thinks. Omitted, a new conversation has no level, which Pi treats as "off" (some models cannot
+   * turn thinking off and then use their own default), and a fork keeps its parent's. A model that lacks the level
+   * uses the nearest one it has.
+   */
+  thinkingLevel?: ThinkingLevel;
 } & (
   | {
       model: string;
